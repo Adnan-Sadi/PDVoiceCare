@@ -6,6 +6,7 @@ import android.widget.CalendarView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import com.example.final_project.MHealthApplication
 import com.example.final_project.R
@@ -14,20 +15,176 @@ import com.example.final_project.data.model.UserRole
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
 import com.example.final_project.ui.home.HomeActivity
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import java.util.Calendar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
-    private var selectedDate = DemoContent.today
+    private val today: String
+        get() = LocalDate.now().toString()
+
+    private var selectedDate = today
+    private var practiceRecords =
+        emptyList<DemoContent.SessionRecord>()
+
+    private var dailyCounts =
+        emptyMap<String, Pair<Int, Int>>()
+
+    private var dataPatientId: String? = null
+    private var dataLoaded = false
+    private var dataError = false
+    private var targetDbfs: Double? = null
+    private var progressJob: Job? = null
+
+    private fun daySummary(date: String): String {
+        if (!dataLoaded) {
+            return "Practice progress is not loaded."
+        }
+
+        val counts = dailyCounts[date] ?: (0 to 0)
+
+        return DemoContent.dateLabel(date) + "\n" +
+                if (date > today) {
+                    "Upcoming"
+                } else {
+                    counts.first.toString() +
+                            " of 5 phrases practiced\n" +
+                            counts.second +
+                            " phrases reached their speaking target"
+                }
+    }
+
+    private fun refreshPractice() {
+        val user = DemoSession.user ?: return
+
+        if (dataPatientId != user.id) {
+            practiceRecords = emptyList()
+            dailyCounts = emptyMap()
+            dataLoaded = false
+            targetDbfs = null
+            dataPatientId = user.id
+        }
+
+        progressJob?.cancel()
+
+        progressJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val repository =
+                    (requireActivity().application as MHealthApplication)
+                        .speechRepository
+
+                val sessions = repository.sessions(user.id)
+                val progress = repository.dailyProgress(user.id)
+                val plan = repository.loadPlan(user.id)
+
+                if (DemoSession.user?.id != user.id) {
+                    return@launch
+                }
+
+                targetDbfs = plan.targetDbfs
+
+                practiceRecords = List(
+                    sessions.length()
+                ) { index ->
+                    val row = sessions.getJSONObject(index)
+
+                    val zone = row.optString("zone_id")
+                        .takeIf {
+                            it.isNotBlank() && it != "null"
+                        } ?: ZoneId.systemDefault().id
+
+                    val date = Instant.parse(
+                        row.getString("started_at")
+                    ).atZone(
+                        ZoneId.of(zone)
+                    )
+
+                    DemoContent.SessionRecord(
+                        date = row.optString("practice_date")
+                            .takeIf {
+                                it.isNotBlank() && it != "null"
+                            } ?: date.toLocalDate().toString(),
+                        hour = date.hour,
+                        minute = date.minute,
+                        practicedPhrases = row.getInt(
+                            "practiced_phrases"
+                        ),
+                        durationSeconds = row.getInt(
+                            "duration_seconds"
+                        ),
+                        meanVoiceLevelDbfs = row.optDouble(
+                            "mean_voice_level_dbfs"
+                        ).takeIf {
+                            it.isFinite()
+                        },
+                        speakingTimeMeetingTargetPercent =
+                            if (
+                                row.isNull(
+                                    "speaking_time_meeting_target_percent"
+                                )
+                            ) {
+                                null
+                            } else {
+                                row.getInt(
+                                    "speaking_time_meeting_target_percent"
+                                )
+                            },
+                        finalTargetsMet = if (
+                            row.isNull("targets_met")
+                        ) {
+                            null
+                        } else {
+                            row.getInt("targets_met")
+                        },
+                        simulated = false
+                    )
+                }.sortedByDescending {
+                    it.date + "-" +
+                            it.hour.toString().padStart(2, '0') +
+                            "-" +
+                            it.minute.toString().padStart(2, '0')
+                }
+
+                dailyCounts =
+                    (0 until progress.length()).associate { index ->
+                        val row = progress.getJSONObject(index)
+
+                        row.getString("practice_date") to (
+                                row.getInt("practiced_phrases") to
+                                        row.getInt("targets_met")
+                                )
+                    }
+
+                dataLoaded = true
+                dataError = false
+                render()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                dataError = true
+                render()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        selectedDate = savedInstanceState?.getString("selectedDate")
-            ?: DemoContent.today
+
+        selectedDate =
+            savedInstanceState?.getString("selectedDate")
+                ?: today
     }
 
     override fun onResume() {
         super.onResume()
+        refreshPractice()
         render()
     }
 
@@ -45,69 +202,140 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
         if (!host.canOpen(screenId, arguments)) return
 
         val user = DemoSession.user ?: return
-        val repository = (requireActivity().application as MHealthApplication)
-            .userRepository
 
-        val content = view.findViewById<LinearLayout>(R.id.page_content)
+        val repository =
+            (requireActivity().application as MHealthApplication)
+                .userRepository
+
+        val content = view.findViewById<LinearLayout>(
+            R.id.page_content
+        )
 
         // Keep the original page title and replace only this page's demo content.
         if (content.childCount > 1) {
-            content.removeViews(1, content.childCount - 1)
+            content.removeViews(
+                1,
+                content.childCount - 1
+            )
         }
 
-        view.findViewById<TextView>(R.id.page_title).text =
-            findNavController().graph.findNode(screenId)?.label
+        view.findViewById<TextView>(
+            R.id.page_title
+        ).text = findNavController()
+            .graph
+            .findNode(screenId)
+            ?.label
 
         val ui = DemoViews(this, content)
 
         fun clinicianName(id: String?): String {
-            return id?.let { repository.userById(it) }
-                ?.takeIf { it.role == UserRole.CLINICIAN }
-                ?.name
-                ?: "Your clinician"
+            return id?.let {
+                repository.userById(it)
+            }?.takeIf {
+                it.role == UserRole.CLINICIAN
+            }?.name ?: "Your clinician"
         }
 
-        fun noteText(note: DemoContent.FeedbackNote): String {
+        fun noteText(
+            note: DemoContent.FeedbackNote
+        ): String {
             return "${DemoContent.dateLabel(note.date)}, " +
-                    DemoContent.timeLabel(note.date, note.hour, note.minute) +
-                    "\n${clinicianName(note.authorId)}\n${note.message}"
+                    DemoContent.timeLabel(
+                        note.date,
+                        note.hour,
+                        note.minute
+                    ) +
+                    "\n${clinicianName(note.authorId)}\n" +
+                    note.message
         }
 
         fun currentPlan(): String {
             return "Current plan\n" +
                     "Read 5 phrases today\n" +
                     "One short session each weekday\n" +
+                    "Speaking target: " +
+                    (targetDbfs?.toString() ?: "not loaded") +
+                    " dBFS\n" +
                     "About 2 minutes\n" +
-                    "Clinician: ${clinicianName(user.assignedClinicianId)}"
+                    "Clinician: " +
+                    clinicianName(user.assignedClinicianId)
         }
 
         fun weekText(): String {
-            return "This week\n" +
-                    "${DemoContent.completedWeekdays(user.id)} of 5 " +
-                    "planned practice days completed."
+            if (!dataLoaded) {
+                return "Practice progress is not loaded."
+            }
+
+            val weekStart = LocalDate.now().with(
+                TemporalAdjusters.previousOrSame(
+                    DayOfWeek.MONDAY
+                )
+            )
+
+            val completed = dailyCounts.count { (date, counts) ->
+                val day = LocalDate.parse(date)
+
+                day >= weekStart &&
+                        day <= LocalDate.now() &&
+                        day.dayOfWeek.value <= 5 &&
+                        counts.first >= 5
+            }
+
+            return "This week\n" + completed +
+                    " of 5 planned practice days completed."
+        }
+
+        if (dataError) {
+            ui.text(
+                "Saved practice could not be refreshed. " +
+                        "Check your connection."
+            )
+
+            ui.action("Retry loading practice") {
+                refreshPractice()
+            }
+        } else if (!dataLoaded) {
+            ui.text("Loading saved practice…")
         }
 
         when (screenId) {
             R.id.patient_home -> {
-                ui.text(getString(R.string.welcome_name, user.name))
+                ui.text(
+                    getString(
+                        R.string.welcome_name,
+                        user.name
+                    )
+                )
 
                 ui.text(
-                    "Demo data · ${DemoContent.dateLabel(DemoContent.today, true)}",
+                    "Practice · ${DemoContent.dateLabel(today, true)}",
                     size = 14f,
                     color = R.color.app_text_secondary
                 )
 
-                val completed = DemoContent.completedToday(user.id)
+                val completed =
+                    dailyCounts[today]?.first ?: 0
 
                 ui.card(
                     "Today's practice\n" +
                             "Read 5 phrases today\n" +
                             "About 2 minutes\n" +
-                            "$completed of 5 phrases completed",
-                    completed = completed
+                            if (dataLoaded) {
+                                "$completed of 5 phrases completed"
+                            } else {
+                                "Progress is not loaded"
+                            },
+                    completed = if (dataLoaded) {
+                        completed
+                    } else {
+                        null
+                    }
                 )
 
-                ui.action("Start practice", primary = true) {
+                ui.action(
+                    "Start practice",
+                    primary = true
+                ) {
                     host.open(R.id.patient_practice)
                 }
 
@@ -119,10 +347,15 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     heading = true
                 )
 
-                val latestNote = DemoContent.feedback(user.id).firstOrNull()
+                val latestNote =
+                    DemoContent.feedback(user.id)
+                        .firstOrNull()
 
                 if (latestNote != null) {
-                    ui.card(noteText(latestNote), note = true)
+                    ui.card(
+                        noteText(latestNote),
+                        note = true
+                    )
                 } else {
                     ui.card("No clinician feedback yet.")
                 }
@@ -130,35 +363,61 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
             R.id.patient_progress -> {
                 ui.text(
-                    "Demo data · ${DemoContent.dateLabel(DemoContent.today, true)}",
+                    "Practice · ${DemoContent.dateLabel(today, true)}",
                     size = 14f,
                     color = R.color.app_text_secondary
                 )
 
                 ui.card(weekText())
-                ui.text("Practice calendar", size = 20f, heading = true)
 
-                val calendar = CalendarView(requireContext()).apply {
+                ui.text(
+                    "Practice calendar",
+                    size = 20f,
+                    heading = true
+                )
+
+                val calendar = CalendarView(
+                    requireContext()
+                ).apply {
                     firstDayOfWeek = Calendar.MONDAY
-                    setDate(DemoContent.millis(selectedDate), false, true)
+
+                    setDate(
+                        DemoContent.millis(selectedDate),
+                        false,
+                        true
+                    )
+
                     contentDescription = "Practice calendar"
                 }
+
                 ui.put(calendar)
 
                 val summary = ui.card(
-                    DemoContent.daySummary(user.id, selectedDate)
-                ).findViewById<TextView>(R.id.card_text)
+                    daySummary(selectedDate)
+                ).findViewById<TextView>(
+                    R.id.card_text
+                )
 
-                calendar.setOnDateChangeListener { _, year, month, day ->
-                    selectedDate = DemoContent.dateKey(year, month, day)
-                    summary.text = DemoContent.daySummary(user.id, selectedDate)
+                calendar.setOnDateChangeListener {
+                        _, year, month, day ->
+                    selectedDate = DemoContent.dateKey(
+                        year,
+                        month,
+                        day
+                    )
+
+                    summary.text = daySummary(selectedDate)
                 }
 
-                ui.text("Recent practice", size = 20f, heading = true)
+                ui.text(
+                    "Recent practice",
+                    size = 20f,
+                    heading = true
+                )
 
-                val records = DemoContent.sessions(user.id)
+                val records = practiceRecords
 
-                if (records.isEmpty()) {
+                if (dataLoaded && records.isEmpty()) {
                     ui.card("No practice recorded")
                 }
 
@@ -170,7 +429,8 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                                     record.hour,
                                     record.minute
                                 ) +
-                                "\n${DemoContent.recordDetails(record)}"
+                                "\n" +
+                                DemoContent.recordDetails(record)
                     )
                 }
             }
@@ -184,14 +444,18 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
                 ui.card(currentPlan())
 
-                val notes = DemoContent.feedback(user.id)
+                val notes =
+                    DemoContent.feedback(user.id)
 
                 if (notes.isEmpty()) {
                     ui.card("No clinician feedback yet.")
                 }
 
                 notes.forEach { note ->
-                    ui.card(noteText(note), note = true)
+                    ui.card(
+                        noteText(note),
+                        note = true
+                    )
                 }
             }
         }

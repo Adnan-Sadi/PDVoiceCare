@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string name="app_name">App Title</string>
+    <string name="app_name">PDVoiceCare</string>
 
     <!-- Shared login screen. -->
     <string name="login_description">Log in to access your account.</string>

@@ -31,3 +31,6 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# removing the proposal file from repo
+HIT_435_proposal.pdf

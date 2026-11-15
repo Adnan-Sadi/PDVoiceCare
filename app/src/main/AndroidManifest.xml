@@ -4,10 +4,19 @@
 
     <!-- Allow internet access -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Permission to record audio -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <!-- Allow the app to discover an installed text-to-speech engine. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

@@ -1,26 +1,38 @@
 package com.example.final_project.ui.practice
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.View
-import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.final_project.R
-import com.example.final_project.data.demo.DemoContent
+import com.example.final_project.audio.SpeechSettings
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
-import com.example.final_project.ui.common.DemoVoiceMeter
 import com.example.final_project.ui.home.HomeActivity
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.util.Locale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class PracticeFragment : Fragment(R.layout.fragment_page) {
 
@@ -28,42 +40,127 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
 
     private var content: LinearLayout? = null
     private var dialog: AlertDialog? = null
-
     private var tts: TextToSpeech? = null
     private var speechReady = false
     private var speechGeneration = 0
     private var utteranceNumber = 0
+    private var currentUtterance: String? = null
+    private var promptResumesRecording = false
+    private var promptJob: Job? = null
+    private var pendingRoomCheck = false
+    private var lastRendered: PracticeUiState? = null
+    private var lastSpokenAttempt: String? = null
+    private var meter: LinearProgressIndicator? = null
+    private var meterLabel: TextView? = null
+    private var countdownLabel: TextView? = null
+    private var recordButton: MaterialButton? = null
 
-    // This only filters accidental double taps; it does not drive the simulation.
-    private var lastPrimaryTap = -1_000L
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingRoomCheck = true
+            startPendingCheck()
+        } else {
+            pendingRoomCheck = false
 
-    private val retryMessage =
-        "Good effort. Try the same phrase once more when you're ready."
+            if (view != null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Microphone access")
+                    .setMessage(
+                        "Microphone access is needed to measure your voice. " +
+                                "You can allow it in app settings."
+                    )
+                    .setPositiveButton("App settings") { _, _ ->
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                            ).apply {
+                                data = Uri.fromParts(
+                                    "package",
+                                    requireContext().packageName,
+                                    null
+                                )
+                            }
+                        )
+                    }
+                    .setNegativeButton("Go back") { _, _ ->
+                        goHome()
+                    }
+                    .show()
+            }
+        }
+    }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?
+    ) {
         super.onViewCreated(view, savedInstanceState)
 
         val host = requireActivity() as HomeActivity
-        if (!host.canOpen(R.id.patient_practice, arguments)) return
+
+        if (
+            !host.canOpen(
+                R.id.patient_practice,
+                arguments
+            )
+        ) return
 
         val user = DemoSession.user ?: return
         if (!model.bind(user.id)) return
 
-        content = view.findViewById<LinearLayout>(R.id.page_content)
+        content = view.findViewById(R.id.page_content)
 
         // The toolbar already supplies the Practice title.
-        view.findViewById<TextView>(R.id.page_title).visibility = View.GONE
+        view.findViewById<TextView>(
+            R.id.page_title
+        ).visibility = View.GONE
 
-        val density = resources.displayMetrics.density
-        content?.setPadding(
-            (16 * density).toInt(),
-            (8 * density).toInt(),
-            (16 * density).toInt(),
-            (16 * density).toInt()
-        )
-
-        render()
         initializeSpeech()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(
+                Lifecycle.State.STARTED
+            ) {
+                model.state.collect { state ->
+                    val previous = lastRendered
+
+                    if (
+                        previous?.copy(
+                            liveLevel = null,
+                            countdown = 0
+                        ) != state.copy(
+                            liveLevel = null,
+                            countdown = 0
+                        )
+                    ) {
+                        render(state)
+                    }
+
+                    lastRendered = state
+                    updateMeter(state)
+
+                    val attempt = state.attempts.lastOrNull()
+
+                    if (
+                        state.phase == PracticePhase.RESULT &&
+                        !state.busy &&
+                        !state.paused &&
+                        state.spokenFeedback &&
+                        attempt != null &&
+                        lastSpokenAttempt != attempt.id
+                    ) {
+                        lastSpokenAttempt = attempt.id
+
+                        speak(
+                            state.message,
+                            resumeRecording = false
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun allowed(): Boolean {
@@ -71,49 +168,254 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
 
         return isResumed &&
                 DemoSession.user?.id == model.patientId &&
-                host.canOpen(R.id.patient_practice, arguments)
+                host.canOpen(
+                    R.id.patient_practice,
+                    arguments
+                )
     }
 
-    private fun change(action: () -> Unit) {
-        if (!allowed()) return
-
-        tts?.stop()
-        action()
-        render()
-    }
-
-    private fun render() {
+    private fun render(state: PracticeUiState) {
         val content = content ?: return
         content.removeAllViews()
 
+        meter = null
+        meterLabel = null
+        countdownLabel = null
+        recordButton = null
+
         val ui = DemoViews(this, content, gap = 8)
 
-        ui.text(
-            "Demo practice — no audio is recorded",
-            size = 14f,
-            color = R.color.app_text_secondary
-        )
+        val title = if (state.paused) {
+            "Practice paused"
+        } else {
+            when (state.phase) {
+                PracticePhase.LOADING ->
+                    "Loading practice plan"
 
-        if (model.phase == PracticeViewModel.Phase.SUMMARY) {
-            renderSummary(ui)
-            return
+                PracticePhase.SETUP,
+                PracticePhase.QUIET,
+                PracticePhase.CHECK,
+                PracticePhase.READY ->
+                    "Microphone check"
+
+                PracticePhase.SUMMARY ->
+                    state.message
+
+                PracticePhase.ERROR ->
+                    "Practice unavailable"
+
+                else ->
+                    "Phrase " + (state.phraseIndex + 1) + " of 5"
+            }
         }
 
-        val pauseLabel = if (model.paused) " · Paused" else ""
-
         ui.text(
-            "Phrase ${model.phraseIndex + 1} of 5$pauseLabel",
-            size = 20f,
+            title,
+            size = 26f,
             heading = true
         )
-        ui.progress(model.acceptedLevels.size)
 
-        ui.card(DemoContent.phrases[model.phraseIndex])
-            .findViewById<TextView>(R.id.card_text)
-            .apply {
-                // Only the reading phrase changes size.
-                textSize = model.textSizeSp
+        when (state.phase) {
+            PracticePhase.LOADING -> {
+                ui.text("Please wait…")
             }
+
+            PracticePhase.ERROR -> {
+                ui.text(state.message)
+
+                ui.action("Retry", primary = true) {
+                    if (allowed()) model.loadPlan()
+                }
+            }
+
+            PracticePhase.SETUP -> {
+                ui.text(
+                    "Choose a quiet room. Hold the phone near your mouth, " +
+                            "as you would on a speakerphone call, and keep " +
+                            "it in the same position while you speak."
+                )
+
+                if (state.message.isNotEmpty()) {
+                    ui.text(state.message)
+                }
+
+                ui.action(
+                    "Start microphone check",
+                    primary = true
+                ) {
+                    requestMicrophone()
+                }
+            }
+
+            PracticePhase.QUIET -> {
+                countdownLabel = ui.text(
+                    "Stay quiet for two seconds",
+                    size = 26f
+                )
+
+                ui.text(
+                    "We are estimating the room background."
+                )
+
+                addMeter(ui)
+            }
+
+            PracticePhase.CHECK -> {
+                ui.text(
+                    "Now say ‘Good morning’ in your usual voice.",
+                    size = 28f
+                )
+
+                ui.text(
+                    "Take your time, then tap I'm done."
+                )
+
+                addMeter(ui)
+
+                recordButton = ui.action(
+                    "I'm done",
+                    primary = true
+                ) {
+                    if (allowed() && !state.paused) {
+                        model.finishRecording()
+                    }
+                }
+            }
+
+            PracticePhase.READY -> {
+                ui.text(
+                    "Microphone ready",
+                    size = 26f
+                )
+
+                ui.text(
+                    "This check does not count toward your five phrases " +
+                            "or change your speaking target."
+                )
+
+                ui.action(
+                    "Begin practice",
+                    primary = true
+                ) {
+                    afterPrompt {
+                        model.beginPractice()
+                    }
+                }.isEnabled = !state.paused
+            }
+
+            PracticePhase.ATTEMPT,
+            PracticePhase.RESULT -> {
+                renderPhrase(ui, state)
+            }
+
+            PracticePhase.SUMMARY -> {
+                val summary = model.summary()
+
+                ui.card(
+                    "Phrases practiced: " +
+                            (summary?.practicedPhrases ?: 0) +
+                            " of 5\n" +
+                            "Phrases reaching the speaking target: " +
+                            (summary?.targetsMet ?: 0) +
+                            "\nAttempts: " + state.attempts.size
+                )
+
+                if (state.saveMessage.isNotEmpty()) {
+                    ui.text(state.saveMessage)
+                }
+
+                if (
+                    summary != null &&
+                    state.saveMessage != "Practice saved."
+                ) {
+                    ui.action(
+                        "Retry save",
+                        primary = true
+                    ) {
+                        if (allowed()) model.save()
+                    }.isEnabled = !state.saving
+                }
+
+                ui.action(
+                    "Back to Home",
+                    primary = summary == null || !state.saving
+                ) {
+                    goHome()
+                }
+
+                ui.action("New practice") {
+                    if (allowed()) model.restart()
+                }.isEnabled =
+                    !state.saving &&
+                            (
+                                    summary == null ||
+                                            state.saveMessage ==
+                                            "Practice saved."
+                                    )
+            }
+        }
+
+        if (
+            state.phase !in listOf(
+                PracticePhase.LOADING,
+                PracticePhase.ERROR,
+                PracticePhase.SUMMARY
+            )
+        ) {
+            val controls = ui.row()
+
+            ui.action(
+                if (state.paused) "Resume" else "Pause",
+                compact = true,
+                parent = controls
+            ) {
+                if (allowed()) {
+                    stopSpeech()
+
+                    if (model.state.value.paused) {
+                        afterPrompt {
+                            model.resume()
+                        }
+                    } else {
+                        model.pause()
+                    }
+                }
+            }
+
+            ui.action(
+                "End practice",
+                compact = true,
+                parent = controls
+            ) {
+                showEndDialog()
+            }
+        }
+
+        updateMeter(state)
+    }
+
+    private fun renderPhrase(
+        ui: DemoViews,
+        state: PracticeUiState
+    ) {
+        val plan = state.plan ?: return
+
+        ui.progress(state.phraseIndex)
+
+        ui.text(
+            "Attempt " + state.attempt +
+                    " of " + SpeechSettings.maximumAttempts,
+            size = 16f
+        )
+
+        ui.card(
+            plan.phrases[state.phraseIndex]
+        ).findViewById<TextView>(
+            R.id.card_text
+        ).apply {
+            // Only the reading phrase changes size.
+            textSize = state.textSizeSp
+        }
 
         val textControls = ui.row()
 
@@ -122,368 +424,444 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             compact = true,
             parent = textControls
         ) {
-            change { model.resizeText(-2f) }
-        }.apply {
-            contentDescription = "Smaller phrase text"
-            isEnabled = model.textSizeSp > 24f
-        }
+            if (allowed()) {
+                model.resizeText(-2f)
+            }
+        }.isEnabled = state.textSizeSp > 24f
 
         ui.action(
             "Larger text",
             compact = true,
             parent = textControls
         ) {
-            change { model.resizeText(2f) }
-        }.apply {
-            contentDescription = "Larger phrase text"
-            isEnabled = model.textSizeSp < 40f
+            if (allowed()) {
+                model.resizeText(2f)
+            }
+        }.isEnabled = state.textSizeSp < 40f
+
+        if (state.phase == PracticePhase.ATTEMPT) {
+            ui.action("Hear phrase") {
+                if (allowed() && model.beforePrompt()) {
+                    speak(
+                        plan.phrases[state.phraseIndex],
+                        resumeRecording = true
+                    )
+                }
+            }.isEnabled = !state.paused && speechReady
+
+            if (!speechReady) {
+                ui.text(
+                    "Read-aloud is unavailable. " +
+                            "You can read the phrase yourself.",
+                    size = 14f
+                )
+            }
         }
 
-        val soundControls = ui.row()
-
-        ui.action(
-            "Hear phrase",
-            compact = true,
-            parent = soundControls
-        ) {
-            if (allowed()) {
-                speak(DemoContent.phrases[model.phraseIndex])
-            }
-        }.isEnabled = !model.paused
-
-        val spokenFeedback = MaterialSwitch(requireContext()).apply {
+        val feedback = MaterialSwitch(
+            requireContext()
+        ).apply {
             text = "Spoken feedback"
             textSize = 16f
             minHeight = ui.dp(48)
-            isChecked = model.spokenFeedback
-            isEnabled = !model.paused
+            isChecked = state.spokenFeedback
 
             // Attach after setting isChecked so rendering does not trigger speech.
             setOnCheckedChangeListener { _, checked ->
-                model.spokenFeedback = checked
+                model.setSpokenFeedback(checked)
 
                 if (!checked) {
-                    tts?.stop()
-                } else if (!speechReady) {
-                    showSpeechHint()
+                    stopSpeech()
                 }
             }
         }
 
-        soundControls.addView(
-            spokenFeedback,
-            LinearLayout.LayoutParams(
-                0,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                1f
-            ).apply {
-                marginStart = ui.dp(8)
-            }
-        )
-
-        val levelStatus = if (model.targetReached) {
-            "Target reached"
-        } else {
-            "Below target"
-        }
-
-        ui.text("Voice level · simulated — $levelStatus", size = 16f)
-        ui.put(
-            DemoVoiceMeter(
-                requireContext(),
-                model.levelDbfs,
-                DemoContent.thresholdDbfs
-            )
-        )
-
-        when (model.phase) {
-            PracticeViewModel.Phase.RETRY -> {
-                ui.text(retryMessage, size = 16f)
-
-                // These choices also work after a dialog is dismissed or rotated.
-                val retryControls = ui.row()
-
-                ui.action(
-                    "Try again",
-                    compact = true,
-                    parent = retryControls
-                ) {
-                    change { model.tryAgain() }
-                }.isEnabled = !model.paused
-
-                ui.action(
-                    "Continue anyway",
-                    compact = true,
-                    parent = retryControls
-                ) {
-                    change {
-                        if (model.continueAnyway()) {
-                            narrateResult()
-                        }
-                    }
-                }.isEnabled = !model.paused
-            }
-
-            PracticeViewModel.Phase.ACCEPTED -> {
-                ui.text(
-                    resultMessage(),
-                    size = 18f,
-                    color = if (model.targetReached) {
-                        R.color.app_success
-                    } else {
-                        R.color.app_text_primary
-                    }
-                )
-            }
-
-            else -> Unit
-        }
-
-        if (model.phase != PracticeViewModel.Phase.RETRY) {
-            val primaryLabel = when {
-                model.phase == PracticeViewModel.Phase.ATTEMPT -> "I'm done"
-                model.phraseIndex == 4 -> "Finish practice"
-                else -> "Next phrase"
-            }
-
-            ui.action(primaryLabel, primary = true) {
-                if (!allowed()) return@action
-
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastPrimaryTap < 600L) return@action
-                lastPrimaryTap = now
-
-                tts?.stop()
-
-                if (model.phase == PracticeViewModel.Phase.ATTEMPT) {
-                    if (model.evaluate()) {
-                        render()
-
-                        if (model.phase == PracticeViewModel.Phase.RETRY) {
-                            showRetryDialog()
-                        } else {
-                            narrateResult()
-                        }
-                    }
-                } else if (model.next()) {
-                    render()
-                }
-            }.isEnabled = !model.paused
-        }
-
-        val sessionControls = ui.row()
-
-        ui.action(
-            if (model.paused) "Resume" else "Pause",
-            compact = true,
-            parent = sessionControls
-        ) {
-            change { model.togglePause() }
-        }
-
-        ui.action(
-            "End practice",
-            compact = true,
-            parent = sessionControls
-        ) {
-            showEndDialog()
-        }.isEnabled = model.acceptedLevels.size < DemoContent.phraseGoal
-    }
-
-    private fun resultMessage(): String {
-        return if (model.targetReached) {
-            "You reached your target. Well done!"
-        } else {
-            "Phrase practiced. You continued without reaching the demo target."
-        }
-    }
-
-    private fun narrateResult() {
-        if (model.spokenFeedback) {
-            speak(resultMessage())
-        }
-    }
-
-    private fun showRetryDialog() {
-        if (!allowed() || model.paused) return
-
-        dialog?.dismiss()
-
-        dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Let's try once more")
-            .setMessage(retryMessage)
-            .setPositiveButton("Try again") { _, _ ->
-                change { model.tryAgain() }
-            }
-            .setNegativeButton("Continue anyway") { _, _ ->
-                change {
-                    if (model.continueAnyway()) {
-                        narrateResult()
-                    }
-                }
-            }
-            .setOnDismissListener { dialog = null }
-            .show()
-    }
-
-    private fun showEndDialog() {
-        if (!allowed()) return
-        if (model.acceptedLevels.size == DemoContent.phraseGoal) return
-
-        tts?.stop()
-        dialog?.dismiss()
-
-        dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle("End practice?")
-            .setMessage(
-                "${model.acceptedLevels.size} of 5 phrases have been practiced. " +
-                        "Ending now saves an incomplete practice session."
-            )
-            .setPositiveButton("End practice") { _, _ ->
-                change { model.end() }
-            }
-            .setNegativeButton("Keep practicing", null)
-            .setOnDismissListener { dialog = null }
-            .show()
-    }
-
-    private fun renderSummary(ui: DemoViews) {
-        val completed = model.acceptedLevels.size == DemoContent.phraseGoal
+        ui.put(feedback)
 
         ui.text(
-            if (completed) "Practice completed" else "Practice ended early",
-            size = 28f,
-            heading = true
+            "Speaking target: " +
+                    format(plan.targetDbfs) + " dBFS",
+            size = 16f
         )
 
-        ui.card(
-            "Phrases practiced: ${model.acceptedLevels.size} of 5\n" +
-                    "Phrases whose final attempt reached the target: " +
-                    "${model.finalTargetsMet} of ${model.acceptedLevels.size}\n" +
-                    "Attempts: ${model.attemptLevels.size}"
-        )
+        addMeter(ui)
 
-        if (!completed) {
-            ui.text("Your daily goal is not yet complete.")
+        if (state.message.isNotEmpty()) {
+            ui.text(state.message)
         }
 
-        ui.action("Back to Home", primary = true) {
-            if (allowed()) {
-                tts?.stop()
-                (requireActivity() as HomeActivity).open(R.id.patient_home)
+        if (state.phase == PracticePhase.ATTEMPT) {
+            recordButton = ui.action(
+                if (state.listening) {
+                    "I'm done"
+                } else {
+                    "Record phrase"
+                },
+                primary = true
+            ) {
+                if (allowed() && !state.paused) {
+                    if (model.state.value.listening) {
+                        model.finishRecording()
+                    } else {
+                        afterPrompt {
+                            model.startAttempt()
+                        }
+                    }
+                }
+            }
+        } else {
+            ui.text(
+                "Attempt level: " +
+                        (
+                                state.resultLevel?.let {
+                                    format(it) + " dBFS"
+                                } ?: "No usable reading"
+                                ) +
+                        "\nSpeaking target: " +
+                        format(plan.targetDbfs) + " dBFS"
+            )
+
+            val attempt = state.attempts.lastOrNull()
+
+            if (!state.busy && attempt != null) {
+                ui.text(
+                    if (
+                        attempt.recognitionStatus == "checked"
+                    ) {
+                        "Words checked on this device."
+                    } else {
+                        "Word checking was unavailable. " +
+                                "Your speaking level was still measured."
+                    },
+                    size = 14f
+                )
+
+                if (
+                    attempt.outcome != "target_reached" &&
+                    state.attempt <
+                    SpeechSettings.maximumAttempts
+                ) {
+                    ui.action("Try again") {
+                        afterPrompt {
+                            model.retry()
+                        }
+                    }.isEnabled = !state.paused
+                }
+            }
+
+            ui.action(
+                if (state.phraseIndex == 4) {
+                    "Finish practice"
+                } else {
+                    "Continue"
+                },
+                primary = true
+            ) {
+                afterPrompt {
+                    model.next()
+                }
+            }.isEnabled = !state.paused && !state.busy
+        }
+    }
+
+    private fun addMeter(ui: DemoViews) {
+        meterLabel = ui.text(
+            "Voice level",
+            size = 16f
+        )
+
+        meter = LinearProgressIndicator(
+            requireContext()
+        ).apply {
+            max = 1200
+            isIndeterminate = false
+            trackThickness = ui.dp(8)
+            ui.put(this)
+        }
+    }
+
+    private fun updateMeter(state: PracticeUiState) {
+        val level = state.liveLevel
+
+        recordButton?.isEnabled =
+            !state.paused &&
+                    !state.busy &&
+                    currentUtterance == null &&
+                    promptJob?.isActive != true &&
+                    (!state.listening || level != null)
+
+        meter?.setProgressCompat(
+            (
+                    ((level ?: -120.0) + 120.0) * 10
+                    ).toInt().coerceIn(0, 1200),
+            false
+        )
+
+        meterLabel?.text = if (level == null) {
+            "Voice level: —"
+        } else {
+            "Current level: " + format(level) + " dBFS"
+        }
+
+        if (state.phase == PracticePhase.QUIET) {
+            countdownLabel?.text =
+                "Stay quiet for two seconds\n" +
+                        state.countdown
+        }
+    }
+
+    private fun requestMicrophone() {
+        if (!allowed()) return
+
+        val permission = Manifest.permission.RECORD_AUDIO
+
+        when {
+            ContextCompat.checkSelfPermission(
+                requireContext(),
+                permission
+            ) == PackageManager.PERMISSION_GRANTED -> {
+                model.startCheck()
+            }
+
+            shouldShowRequestPermissionRationale(permission) -> {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Microphone access")
+                    .setMessage(
+                        "Practice measures your voice on this phone. " +
+                                "Allow microphone access to check the " +
+                                "room and record each phrase."
+                    )
+                    .setPositiveButton("Continue") { _, _ ->
+                        permissionLauncher.launch(permission)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+
+            else -> {
+                permissionLauncher.launch(permission)
             }
         }
+    }
 
-        ui.action("Restart demo", compact = true) {
-            change { model.restart() }
+    private fun startPendingCheck() {
+        if (
+            pendingRoomCheck &&
+            allowed() &&
+            ContextCompat.checkSelfPermission(
+                requireContext(),
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingRoomCheck = false
+            model.startCheck()
+        }
+    }
+
+    private fun afterPrompt(action: () -> Unit) {
+        if (!allowed()) return
+
+        stopSpeech()
+
+        promptJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(SpeechSettings.promptTailMs)
+
+            if (allowed()) {
+                action()
+            }
         }
     }
 
     private fun initializeSpeech() {
         val generation = ++speechGeneration
-        speechReady = false
+        val context = requireContext().applicationContext
 
-        tts = TextToSpeech(requireContext().applicationContext) { status ->
+        tts = TextToSpeech(context) { status ->
             activity?.runOnUiThread {
-                if (generation != speechGeneration || view == null) {
+                if (
+                    view == null ||
+                    generation != speechGeneration
+                ) {
                     return@runOnUiThread
                 }
 
                 val engine = tts ?: return@runOnUiThread
 
-                // Use an already installed English voice that works offline.
-                // Do not open downloads or request network setup.
                 speechReady = runCatching {
-                    if (status != TextToSpeech.SUCCESS) {
-                        false
-                    } else {
-                        val voice = engine.voices.orEmpty()
-                            .sortedBy { it.name }
-                            .firstOrNull {
-                                it.locale.language == Locale.ENGLISH.language &&
-                                        !it.isNetworkConnectionRequired &&
-                                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in
-                                        it.features.orEmpty()
-                            }
+                    val voice = engine.voices
+                        .orEmpty()
+                        .sortedBy { it.name }
+                        .firstOrNull {
+                            it.locale.language ==
+                                    Locale.ENGLISH.language &&
+                                    !it.isNetworkConnectionRequired &&
+                                    TextToSpeech.Engine
+                                        .KEY_FEATURE_NOT_INSTALLED !in
+                                    it.features.orEmpty()
+                        }
 
-                        voice != null &&
-                                engine.setVoice(voice) == TextToSpeech.SUCCESS
-                    }
+                    status == TextToSpeech.SUCCESS &&
+                            voice != null &&
+                            engine.setVoice(voice) ==
+                            TextToSpeech.SUCCESS
                 }.getOrDefault(false)
 
-                if (speechReady) {
-                    engine.setOnUtteranceProgressListener(
-                        object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) = Unit
+                engine.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(
+                            utteranceId: String?
+                        ) = Unit
 
-                            override fun onDone(utteranceId: String?) = Unit
-
-                            override fun onError(utteranceId: String?) {
-                                handleSpeechError(generation)
-                            }
-
-                            override fun onError(
-                                utteranceId: String?,
-                                errorCode: Int
-                            ) {
-                                handleSpeechError(generation)
-                            }
+                        override fun onDone(
+                            utteranceId: String?
+                        ) {
+                            promptFinished(utteranceId)
                         }
-                    )
+
+                        override fun onError(
+                            utteranceId: String?
+                        ) {
+                            promptFinished(utteranceId)
+                        }
+
+                        override fun onError(
+                            utteranceId: String?,
+                            errorCode: Int
+                        ) {
+                            promptFinished(utteranceId)
+                        }
+                    }
+                )
+
+                lastRendered = null
+                render(model.state.value)
+            }
+        }
+    }
+
+    private fun speak(
+        message: String,
+        resumeRecording: Boolean
+    ) {
+        if (
+            !allowed() ||
+            model.state.value.paused
+        ) return
+
+        stopSpeech()
+
+        if (!speechReady || tts == null) {
+            Toast.makeText(
+                requireContext(),
+                "Read-aloud is unavailable. You can keep practicing.",
+                Toast.LENGTH_LONG
+            ).show()
+
+            if (resumeRecording) {
+                afterPrompt {
+                    model.startAttempt()
+                }
+            }
+
+            return
+        }
+
+        promptResumesRecording = resumeRecording
+
+        val id = "practice-" + (++utteranceNumber)
+        currentUtterance = id
+
+        if (
+            tts?.speak(
+                message,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                id
+            ) == TextToSpeech.ERROR
+        ) {
+            promptFinished(id)
+        }
+    }
+
+    private fun promptFinished(id: String?) {
+        activity?.runOnUiThread {
+            if (
+                id != currentUtterance ||
+                view == null
+            ) {
+                return@runOnUiThread
+            }
+
+            val resume = promptResumesRecording
+            currentUtterance = null
+            promptResumesRecording = false
+
+            if (resume) {
+                afterPrompt {
+                    model.startAttempt()
                 }
             }
         }
     }
 
-    private fun handleSpeechError(generation: Int) {
-        activity?.runOnUiThread {
-            if (generation == speechGeneration && view != null) {
-                speechReady = false
-                showSpeechHint()
+    private fun stopSpeech() {
+        promptJob?.cancel()
+        promptJob = null
+        currentUtterance = null
+        promptResumesRecording = false
+        tts?.stop()
+    }
+
+    private fun showEndDialog() {
+        if (!allowed()) return
+
+        stopSpeech()
+        model.pause()
+        dialog?.dismiss()
+
+        dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle("End practice?")
+            .setMessage(
+                "Completed attempts will be saved. " +
+                        "The unfinished recording has been discarded."
+            )
+            .setPositiveButton("End practice") { _, _ ->
+                model.end()
             }
+            .setNegativeButton("Keep practicing") { _, _ ->
+                afterPrompt {
+                    model.resume()
+                }
+            }
+            .setOnDismissListener {
+                dialog = null
+            }
+            .show()
+    }
+
+    private fun goHome() {
+        if (allowed()) {
+            stopSpeech()
+
+            (requireActivity() as HomeActivity).open(
+                R.id.patient_home
+            )
         }
     }
 
-    private fun speak(message: String) {
-        if (!allowed() || model.paused) return
-
-        val engine = tts
-        if (!speechReady || engine == null) {
-            showSpeechHint()
-            return
-        }
-
-        // Replace any earlier narration instead of speaking over it.
-        engine.stop()
-
-        val result = engine.speak(
-            message,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "demo-${++utteranceNumber}"
-        )
-
-        if (result == TextToSpeech.ERROR) {
-            speechReady = false
-            showSpeechHint()
-        }
+    private fun format(value: Double): String {
+        return String.format(Locale.US, "%.1f", value)
     }
 
-    private fun showSpeechHint() {
-        if (view == null) return
-
-        Toast.makeText(
-            requireContext(),
-            "Narration isn't available right now. You can keep practicing.",
-            Toast.LENGTH_LONG
-        ).show()
+    override fun onResume() {
+        super.onResume()
+        startPendingCheck()
     }
 
     override fun onPause() {
         // Stop narration when rotating, backgrounding, or leaving this page.
-        tts?.stop()
-
-        // The retry state remains in the ViewModel; do not reopen this dialog.
+        stopSpeech()
+        model.pause()
         dialog?.dismiss()
         dialog = null
 
@@ -491,13 +869,18 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
     }
 
     override fun onDestroyView() {
-        // Ignore callbacks from the old engine after the view has been destroyed.
+        // Ignore callbacks from an engine attached to an older view.
         speechGeneration += 1
-        speechReady = false
-        tts?.stop()
+        stopSpeech()
         tts?.shutdown()
         tts = null
+        speechReady = false
         content = null
+        meter = null
+        meterLabel = null
+        countdownLabel = null
+        lastRendered = null
+        recordButton = null
 
         super.onDestroyView()
     }
