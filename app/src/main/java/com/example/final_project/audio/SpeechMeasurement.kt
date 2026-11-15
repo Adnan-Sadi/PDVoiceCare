@@ -20,8 +20,8 @@ object SpeechSettings {
     const val maximumAttemptMs = 30_000
     // Leave a short gap after TTS so the speaker's last sound is not measured.
     const val promptTailMs = 300L
-    // Do not keep the user waiting indefinitely for optional word checking.
-    const val recognitionTimeoutMs = 4_000L
+    // Allow time for the recorded audio and its segment results to be processed.
+    const val recognitionTimeoutMs = 10_000L
     // One first attempt plus two retries for each phrase.
     const val maximumAttempts = 3
     // Reference starting value. The running app reads the patient's target from Supabase.

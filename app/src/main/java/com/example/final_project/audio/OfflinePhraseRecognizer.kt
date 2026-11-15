@@ -113,6 +113,12 @@ class OfflinePhraseRecognizer(
                     RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,
                     capture.sampleRate
                 )
+                // The complete recording comes through the pipe.
+                // Closing its writer tells a compatible recognizer that the audio has ended.
+                putExtra(
+                    RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE
+                )
             }
 
             withTimeoutOrNull(
@@ -133,6 +139,9 @@ class OfflinePhraseRecognizer(
                             continuation.resume(value)
                         }
                     }
+
+                    // A recorded phrase may arrive as several recognized segments.
+                    val segments = mutableListOf<String>()
 
                     engine.setRecognitionListener(
                         object : RecognitionListener {
@@ -190,15 +199,50 @@ class OfflinePhraseRecognizer(
                                             )?.size ?: 0)
                                 )
 
+                                // An empty ordinary result must not finish the request before segment callbacks arrive.
+                                // The existing timeout still bounds the wait if the provider never completes.
+                                if (transcript == null) return
+
+                                finish(
+                                    WordReading(
+                                        transcript,
+                                        "checked"
+                                    )
+                                )
+                            }
+                            override fun onSegmentResults(segmentResults: Bundle) {
+                                val text = segmentResults
+                                    .getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                    ?.firstOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+
+                                if (text != null) {
+                                    segments.add(text)
+                                }
+
+                                Log.d(
+                                    "PracticeASR",
+                                    "Segment received: hasText=${text != null}"
+                                )
+                            }
+
+                            override fun onEndOfSegmentedSession() {
+                                val transcript = segments
+                                    .joinToString(" ")
+                                    .takeIf { it.isNotBlank() }
+
+                                Log.d(
+                                    "PracticeASR",
+                                    "Segmented session ended: segments=${segments.size}"
+                                )
+
                                 finish(
                                     if (transcript == null) {
-                                        WordReading(
-                                            status = "unavailable"
-                                        )
+                                        WordReading(status = "unavailable")
                                     } else {
                                         WordReading(
-                                            transcript,
-                                            "checked"
+                                            transcript = transcript,
+                                            status = "checked"
                                         )
                                     }
                                 )
@@ -245,12 +289,21 @@ class OfflinePhraseRecognizer(
                                     writerScope.launch {
                                         runCatching {
                                             ParcelFileDescriptor
-                                                .AutoCloseOutputStream(
-                                                    descriptors[1]
-                                                )
+                                                .AutoCloseOutputStream(descriptors[1])
                                                 .use {
                                                     it.write(capture.pcm)
                                                 }
+                                        }.onSuccess {
+                                            Log.d(
+                                                "PracticeASR",
+                                                "PCM pipe written and closed: bytes=${capture.pcm.size}"
+                                            )
+                                        }.onFailure { exception ->
+                                            Log.e(
+                                                "PracticeASR",
+                                                "Could not send recorded PCM",
+                                                exception
+                                            )
                                         }
                                     }
                                 } catch (exception: Exception) {
