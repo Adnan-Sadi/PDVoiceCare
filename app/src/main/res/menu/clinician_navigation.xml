@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Add patient is available only inside the clinician flow. -->
+    <item
+        android:id="@+id/clinician_patients"
+        android:icon="@drawable/ic_patients"
+        android:title="@string/nav_patients" />
+
+    <item
+        android:id="@+id/clinician_add_patient"
+        android:icon="@drawable/ic_add_patient"
+        android:title="@string/nav_add_patient" />
+
+    <item
+        android:id="@+id/account"
+        android:icon="@drawable/ic_account"
+        android:title="@string/nav_account" />
+
+</menu>

@@ -1,0 +1,183 @@
+package com.example.final_project.data.repository
+
+import com.example.final_project.data.model.AppUser
+import com.example.final_project.data.model.UserRole
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.exception.AuthRestException
+import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+class SupabaseUserRepository(
+    private val client: SupabaseClient
+) {
+
+    // Serialize account operations so logout cannot race a password update.
+    private val accountMutex = Mutex()
+
+    // Screens use this account list after login without another request.
+    @Volatile
+    private var cachedUsers: List<AppUser> = emptyList()
+
+    suspend fun authenticate(
+        email: String,
+        password: String
+    ): AppUser? = accountMutex.withLock {
+        client.auth.awaitInitialization()
+        client.auth.clearSession()
+        cachedUsers = emptyList()
+
+        try {
+            client.auth.signInWith(Email) {
+                this.email = email
+                this.password = password
+            }
+
+            val authUser = checkNotNull(client.auth.currentUserOrNull())
+
+            // RLS limits this response to profiles this account can read.
+            val profiles = JSONArray(
+                client.from("profiles").select().data
+            )
+
+            val users = List(profiles.length()) { index ->
+                val profile = profiles.getJSONObject(index)
+
+                toUser(
+                    profile = profile,
+                    email = if (profile.getString("id") == authUser.id) {
+                        authUser.email.orEmpty()
+                    } else {
+                        ""
+                    }
+                )
+            }
+
+            val user = users.singleOrNull { it.id == authUser.id }
+                ?: error("The signed-in account has no readable profile.")
+
+            currentCoroutineContext().ensureActive()
+            cachedUsers = users
+            user
+        } catch (exception: Exception) {
+            // A failed or cancelled login must not leave an active client session.
+            withContext(NonCancellable) {
+                client.auth.clearSession()
+            }
+
+            if (
+                exception is AuthRestException &&
+                exception.error == "invalid_credentials"
+            ) {
+                null
+            } else {
+                throw exception
+            }
+        }
+    }
+
+    suspend fun changeTemporaryPassword(
+        userId: String,
+        newPassword: String
+    ): AppUser = accountMutex.withLock {
+        require(newPassword.length >= 8)
+        require(client.auth.currentUserOrNull()?.id == userId)
+
+        val user = requireNotNull(userById(userId))
+        require(user.firstLogin)
+
+        client.auth.updateUser {
+            password = newPassword
+        }
+
+        val result = client.from("profiles").update(
+            {
+                set("first_login", false)
+            }
+        ) {
+            select()
+            filter {
+                eq("id", userId)
+            }
+        }
+
+        check(JSONArray(result.data).length() == 1) {
+            "The profile's first-login flag was not updated."
+        }
+
+        val updatedUser = user.copy(firstLogin = false)
+
+        cachedUsers = cachedUsers.map {
+            if (it.id == userId) updatedUser else it
+        }
+
+        updatedUser
+    }
+
+    suspend fun signOut() {
+        accountMutex.withLock {
+            try {
+                // Bound the network attempt; always clear local credentials.
+                withTimeoutOrNull(5_000L) {
+                    client.auth.signOut()
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    client.auth.clearSession()
+                }
+
+                cachedUsers = emptyList()
+            }
+        }
+    }
+
+    // Find an existing account without making another network request.
+    fun userById(userId: String): AppUser? {
+        return cachedUsers.firstOrNull { it.id == userId }
+    }
+
+    // Only return patients assigned to this clinician.
+    fun assignedPatients(clinicianId: String): List<AppUser> {
+        return cachedUsers.filter { user ->
+            user.role == UserRole.PATIENT &&
+                    user.assignedClinicianId == clinicianId
+        }
+    }
+
+    fun assignedPatient(
+        clinicianId: String,
+        patientId: String
+    ): AppUser? {
+        return assignedPatients(clinicianId).firstOrNull {
+            it.id == patientId
+        }
+    }
+
+    private fun toUser(
+        profile: JSONObject,
+        email: String
+    ): AppUser {
+        return AppUser(
+            id = profile.getString("id"),
+            name = profile.getString("name"),
+            email = email,
+            role = UserRole.valueOf(profile.getString("role")),
+            assignedClinicianId =
+                if (profile.isNull("assigned_clinician_id")) {
+                    null
+                } else {
+                    profile.getString("assigned_clinician_id")
+                },
+            firstLogin = profile.getBoolean("first_login")
+        )
+    }
+}

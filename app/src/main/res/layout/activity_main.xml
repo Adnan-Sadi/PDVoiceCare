@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/app_background"
+    android:fillViewport="true">
+
+    <!-- Scrolling keeps the form usable with large text or the keyboard open. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            style="@style/AppPageTitle"
+            android:layout_marginTop="24dp"
+            android:accessibilityHeading="true"
+            android:text="@string/app_name" />
+
+        <TextView
+            style="@style/AppBodyText"
+            android:layout_marginTop="16dp"
+            android:text="@string/login_description"
+            android:textColor="@color/app_text_secondary" />
+
+        <!-- The field hint acts as a visible label and floats above entered text. -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/email_layout"
+            style="@style/AppOutlinedInput"
+            android:layout_marginTop="32dp"
+            android:hint="@string/email_label">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/email_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="64dp"
+                android:autofillHints="username"
+                android:imeOptions="actionNext"
+                android:inputType="textEmailAddress"
+                android:singleLine="true"
+                android:textColor="@color/app_text_primary"
+                android:textSize="18sp" />
+
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Material supplies the accessible show/hide password control. -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/password_layout"
+            style="@style/AppOutlinedInput"
+            android:layout_marginTop="16dp"
+            android:hint="@string/password_label"
+            app:endIconMode="password_toggle">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/password_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="64dp"
+                android:autofillHints="password"
+                android:imeOptions="actionDone"
+                android:inputType="textPassword"
+                android:saveEnabled="false"
+                android:singleLine="true"
+                android:textColor="@color/app_text_primary"
+                android:textSize="18sp" />
+
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Announce login errors without relying only on red text. -->
+        <TextView
+            android:id="@+id/login_error"
+            style="@style/AppBodyText"
+            android:layout_marginTop="16dp"
+            android:accessibilityLiveRegion="polite"
+            android:textColor="@color/app_error"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/login_button"
+            style="@style/AppPrimaryButton"
+            android:layout_marginTop="24dp"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/log_in" />
+
+        <!-- This expands information instead of opening a sign-up screen. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/account_help_button"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="56dp"
+            android:gravity="start|center_vertical"
+            android:text="@string/account_help_show"
+            android:textAllCaps="false"
+            android:textColor="@color/app_primary"
+            android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/account_help_text"
+            style="@style/AppBodyText"
+            android:layout_marginTop="8dp"
+            android:text="@string/account_help_description"
+            android:textColor="@color/app_text_secondary"
+            android:visibility="gone" />
+
+    </LinearLayout>
+
+</androidx.core.widget.NestedScrollView>

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/app_background"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- The account role supplies this page title. -->
+        <TextView
+            android:id="@+id/home_title"
+            style="@style/AppPageTitle"
+            android:layout_marginTop="24dp"
+            android:accessibilityHeading="true" />
+
+        <TextView
+            android:id="@+id/welcome_text"
+            style="@style/AppBodyText"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:id="@+id/home_description"
+            style="@style/AppBodyText"
+            android:layout_marginTop="16dp"
+            android:textColor="@color/app_text_secondary" />
+
+        <!-- Show this notice only for accounts marked as first login. -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/temporary_password_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/app_attention_container"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="0dp">
+
+            <TextView
+                style="@style/AppBodyText"
+                android:padding="16dp"
+                android:text="@string/temporary_password_notice"
+                android:textColor="@color/app_attention" />
+
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/logout_button"
+            style="@style/AppSecondaryButton"
+            android:layout_marginTop="32dp"
+            android:text="@string/log_out" />
+
+    </LinearLayout>
+
+</androidx.core.widget.NestedScrollView>

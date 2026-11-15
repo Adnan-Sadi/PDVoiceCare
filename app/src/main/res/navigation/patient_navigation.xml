@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/patient_graph"
+    app:startDestination="@id/patient_home">
+
+    <!-- Each destination tells the shared fragment which page to display. -->
+    <fragment
+        android:id="@id/patient_home"
+        android:name="com.example.final_project.ui.patient.PatientDemoFragment"
+        android:label="@string/nav_home">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/patient_home" />
+    </fragment>
+
+    <fragment
+        android:id="@id/patient_progress"
+        android:name="com.example.final_project.ui.patient.PatientDemoFragment"
+        android:label="@string/nav_progress">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/patient_progress" />
+    </fragment>
+
+    <fragment
+        android:id="@id/patient_feedback"
+        android:name="com.example.final_project.ui.patient.PatientDemoFragment"
+        android:label="@string/nav_feedback">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/patient_feedback" />
+    </fragment>
+
+    <fragment
+        android:id="@id/account"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/page_account">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/account" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/patient_practice"
+        android:name="com.example.final_project.ui.practice.PracticeFragment"
+        android:label="@string/page_practice">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/patient_practice" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/notifications"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/page_notifications">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/notifications" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/data_privacy"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/page_privacy">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/data_privacy" />
+    </fragment>
+
+</navigation>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="app_name">App Title</string>
+
+    <!-- Shared login screen. -->
+    <string name="login_description">Log in to access your account.</string>
+    <string name="email_label">Email</string>
+    <string name="password_label">Password</string>
+    <string name="log_in">Log in</string>
+    <string name="logging_in">Logging in…</string>
+    <string name="logout_local_only">Signed out on this device. The server could not be contacted.</string>
+
+    <!-- Explain account provisioning without adding public sign-up. -->
+    <string name="account_help_show">How do I get an account?</string>
+    <string name="account_help_hide">Hide account information</string>
+    <string name="account_help_description">Patients can receive an account and temporary password from their clinician.\n\nIf you are a clinician and would like to get an account then please contact support.</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
+
+    <!-- Validation messages do not reveal whether an email is registered. -->
+    <string name="invalid_email">Enter a valid email address.</string>
+    <string name="password_required">Enter your password.</string>
+    <string name="invalid_credentials">Email or password is incorrect.</string>
+    <string name="login_unavailable">Log in is unavailable. Please try again.</string>
+
+    <!-- These destinations will receive their navigation templates later. -->
+    <string name="patient_home_title">Patient home</string>
+    <string name="clinician_home_title">Clinician home</string>
+    <string name="welcome_name">Welcome, %1$s.</string>
+    <string name="patient_home_description">Your speech practice and progress will appear here.</string>
+    <string name="clinician_home_description">Your patients and their practice progress will appear here.</string>
+    <string name="temporary_password_notice">Temporary password\nPassword changes are unavailable in this demo. Use only the sample accounts.</string>
+    <string name="log_out">Log out</string>
+
+</resources>

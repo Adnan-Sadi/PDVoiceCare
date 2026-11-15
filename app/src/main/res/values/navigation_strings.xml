@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Short bottom-navigation labels. -->
+    <string name="nav_home">Home</string>
+    <string name="nav_progress">Progress</string>
+    <string name="nav_feedback">Feedback</string>
+    <string name="nav_account">Account</string>
+    <string name="nav_patients">Patients</string>
+    <string name="nav_add_patient">Add patient</string>
+
+    <!-- Secondary pages and the longer account-page title. -->
+    <string name="page_account">Settings &amp; account</string>
+    <string name="page_practice">Practice</string>
+    <string name="page_notifications">Notification preferences</string>
+    <string name="page_privacy">Data &amp; privacy</string>
+    <string name="page_overview">Patient overview</string>
+    <string name="page_session">Session details</string>
+    <string name="page_goals">Edit practice goals</string>
+    <string name="page_write_feedback">Write feedback</string>
+
+    <string name="appearance_title">Appearance</string>
+    <string-array name="appearance_options">
+        <item>System default</item>
+        <item>Light</item>
+        <item>Dark</item>
+    </string-array>
+
+    <!-- Required first-login password change. -->
+    <string name="change_password_title">Change password</string>
+    <string name="change_password_description">Choose a new password before continuing. For this demo, use at least 8 characters and choose a password different from your temporary password.</string>
+    <string name="new_password_label">New password</string>
+    <string name="confirm_password_label">Confirm new password</string>
+    <string name="save_password">Save password</string>
+    <string name="saving_password">Saving password…</string>
+    <string name="password_too_short">Use at least 8 characters.</string>
+    <string name="password_mismatch">The passwords do not match.</string>
+    <string name="password_change_failed">The password could not be updated. Use a different password and try again.</string>
+
+    <!-- Patient placeholders contain no measurements or completed actions. -->
+    <string name="start_practice">Start practice</string>
+    <string name="practice_plan_placeholder">Practice plan — placeholder\nYour clinician-assigned practice plan will appear here.</string>
+    <string name="history_placeholder">Practice history — placeholder\nCompleted practice sessions will appear here.</string>
+    <string name="calendar_placeholder">Practice calendar — placeholder\nA practice calendar will be added later.</string>
+    <string name="goal_progress_placeholder">Goal progress — placeholder\nProgress toward assigned goals will appear here.</string>
+    <string name="clinician_notes_placeholder">Clinician notes — placeholder\nFeedback from your clinician will appear here.</string>
+    <string name="current_plan_placeholder">Current plan — placeholder\nYour current practice instructions will appear here.</string>
+    <string name="practice_placeholder">Guided speech practice — placeholder\nYou will read short phrases or passages here. Recording, spoken prompts and live voice-level feedback are not available yet.</string>
+
+    <!-- Shared account information and notification placeholders. -->
+    <string name="account_identity">Name: %1$s\nEmail: %2$s</string>
+    <string name="patient_notifications_placeholder">Practice reminders and clinician-update preferences will be added later. No notifications are scheduled by this prototype.</string>
+    <string name="clinician_notifications_placeholder">Preferences for patient activity updates will be added later. No notifications are scheduled by this prototype.</string>
+
+    <!-- Patient-only data actions are deliberately unavailable. -->
+    <string name="privacy_placeholder">Data controls — prototype placeholders\nNeither action below exports or deletes anything.</string>
+    <string name="export_unavailable">Export my data — unavailable</string>
+    <string name="delete_unavailable">Delete my account and data — unavailable</string>
+    <string name="prototype_unavailable">Unavailable in this prototype</string>
+    <string name="export_explanation">Export is not implemented. The planned export will contain only your own patient data. No file has been created.</string>
+    <string name="delete_explanation">Account deletion is not implemented. The planned feature will remove your patient account and associated app data. Nothing has been deleted.</string>
+
+    <!-- Clearly fictional clinician content. -->
+    <string name="patients_demo_notice">Fictional demo data — these are not real patients.</string>
+    <string name="demo_patient_identity">%1$s\nFictional demo patient</string>
+    <string name="no_demo_patients">No assigned demo patients.</string>
+    <string name="add_patient_placeholder">Add patient — placeholder\nClinicians will create patient accounts using a name, email and temporary credentials. No account creation form is available yet.</string>
+    <string name="voice_summary_placeholder">Voice-level summary — placeholder\nNo measurements are available. Voice amplitude will not be shown as an overall speech-quality or disease-severity score.</string>
+    <string name="motion_summary_placeholder">Motion summary — placeholder\nFuture motion summaries will appear here. No measurements or tremor estimates are available.</string>
+    <string name="session_placeholder">Session analysis — placeholder\nVoice-level and motion analysis for this patient will appear here. No charts, recordings or clinical results are available.</string>
+    <string name="goals_placeholder">Practice-goal controls — placeholder\nFuture controls will cover frequency, duration, exercise sets and voice-level targets. Goals cannot be edited yet.</string>
+    <string name="feedback_placeholder">Written feedback — placeholder\nClinicians will write feedback for this patient here. Nothing can be sent or saved yet.</string>
+
+    <string name="navigation_unavailable">Page unavailable</string>
+    <string name="navigation_unavailable_message">This page is unavailable for this account.</string>
+
+</resources>

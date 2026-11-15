@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Menu IDs match their destinations in the patient graph. -->
+    <item
+        android:id="@+id/patient_home"
+        android:icon="@drawable/ic_home"
+        android:title="@string/nav_home" />
+
+    <item
+        android:id="@+id/patient_progress"
+        android:icon="@drawable/ic_progress"
+        android:title="@string/nav_progress" />
+
+    <item
+        android:id="@+id/patient_feedback"
+        android:icon="@drawable/ic_feedback"
+        android:title="@string/nav_feedback" />
+
+    <item
+        android:id="@+id/account"
+        android:icon="@drawable/ic_account"
+        android:title="@string/nav_account" />
+
+</menu>

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/clinician_graph"
+    app:startDestination="@id/clinician_patients">
+
+    <fragment
+        android:id="@id/clinician_patients"
+        android:name="com.example.final_project.ui.clinician.ClinicianDemoFragment"
+        android:label="@string/nav_patients">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_patients" />
+    </fragment>
+
+    <fragment
+        android:id="@id/clinician_add_patient"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/nav_add_patient">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_add_patient" />
+    </fragment>
+
+    <fragment
+        android:id="@id/account"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/page_account">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/account" />
+    </fragment>
+
+    <fragment
+        android:id="@id/notifications"
+        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:label="@string/page_notifications">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/notifications" />
+    </fragment>
+
+    <!-- Patient IDs belong to each back-stack entry, not a global variable. -->
+    <fragment
+        android:id="@+id/clinician_patient_overview"
+        android:name="com.example.final_project.ui.clinician.ClinicianDemoFragment"
+        android:label="@string/page_overview">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_patient_overview" />
+        <argument android:name="patientId" app:argType="string" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/clinician_session"
+        android:name="com.example.final_project.ui.clinician.ClinicianDemoFragment"
+        android:label="@string/page_session">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_session" />
+        <argument android:name="patientId" app:argType="string" />
+        <!-- Older links may omit this and open the latest historical session. -->
+        <argument android:name="sessionId" app:argType="string" app:nullable="true" android:defaultValue="@null" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/clinician_goals"
+        android:name="com.example.final_project.ui.clinician.ClinicianDemoFragment"
+        android:label="@string/page_goals">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_goals" />
+        <argument android:name="patientId" app:argType="string" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/clinician_feedback"
+        android:name="com.example.final_project.ui.clinician.ClinicianDemoFragment"
+        android:label="@string/page_write_feedback">
+        <argument android:name="screen" app:argType="reference"
+            android:defaultValue="@id/clinician_feedback" />
+        <argument android:name="patientId" app:argType="string" />
+    </fragment>
+
+</navigation>

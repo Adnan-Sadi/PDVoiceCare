@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Highlight the field that currently has focus. -->
+    <item
+        android:state_focused="true"
+        android:color="@color/app_primary" />
+
+    <item android:color="@color/app_outline" />
+
+</selector>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main surfaces and readable text. -->
+    <color name="app_background">#FFFFFF</color>
+    <color name="app_surface">#F1F5F9</color>
+    <color name="app_text_primary">#111827</color>
+    <color name="app_text_secondary">#475569</color>
+
+    <!-- Primary actions and selected navigation items. -->
+    <color name="app_primary">#153E75</color>
+    <color name="app_on_primary">#FFFFFF</color>
+    <color name="app_selected_background">#DFEAFF</color>
+    <color name="app_selected_content">#153E75</color>
+    <color name="app_outline">#64748B</color>
+
+    <!-- Status colors always appear with a written message. -->
+    <color name="app_success">#166534</color>
+    <color name="app_success_container">#DCFCE7</color>
+    <color name="app_attention">#854D0E</color>
+    <color name="app_attention_container">#FEF3C7</color>
+    <color name="app_clinician_note">#6B21A8</color>
+    <color name="app_clinician_note_container">#F3E8FF</color>
+    <color name="app_error">#B91C1C</color>
+    <color name="app_error_container">#FEE2E2</color>
+</resources>
