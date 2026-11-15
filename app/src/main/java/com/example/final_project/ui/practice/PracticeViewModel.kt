@@ -505,16 +505,18 @@ class PracticeViewModel(
 
     // Called before TTS: discard the current partial recording.
     fun beforePrompt(): Boolean {
-        if (
-            state.value.paused ||
-            state.value.phase != PracticePhase.ATTEMPT
-        ) return false
+        if (state.value.phase != PracticePhase.ATTEMPT) return false
 
         cancelCapture()
 
+        // Leave the paused flag unchanged. Listening to a phrase does not resume practice.
         mutableState.value = state.value.copy(
             listening = false,
-            message = "Listen to the phrase."
+            message = if (state.value.paused) {
+                "Paused. Listen to the phrase, then tap Resume when ready."
+            } else {
+                "Listen to the phrase."
+            }
         )
 
         return true

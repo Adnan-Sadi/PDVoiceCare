@@ -22,6 +22,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import android.util.Log
+import kotlin.time.Duration.Companion.milliseconds
 
 data class WordReading(
     // Text returned by the recognizer. Null means there is no transcript to compare.
@@ -40,11 +42,18 @@ class OfflinePhraseRecognizer(
         // Use the same completed recording that was scored for speaking level.
         capture: PcmCapture
     ): WordReading = withContext(Dispatchers.Main.immediate) {
-        if (
-            Build.VERSION.SDK_INT < 33 ||
-            !SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ||
-            capture.pcm.isEmpty()
-        ) {
+        if (Build.VERSION.SDK_INT < 33) {
+            Log.w("PracticeASR", "Recorded-audio recognition requires Android 13 or newer")
+            return@withContext WordReading()
+        }
+
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            Log.w("PracticeASR", "No on-device recognition service is available")
+            return@withContext WordReading()
+        }
+
+        if (capture.pcm.isEmpty()) {
+            Log.w("PracticeASR", "The recording contains no PCM audio")
             return@withContext WordReading()
         }
 
@@ -107,7 +116,7 @@ class OfflinePhraseRecognizer(
             }
 
             withTimeoutOrNull(
-                SpeechSettings.recognitionTimeoutMs
+                timeout = SpeechSettings.recognitionTimeoutMs.milliseconds
             ) {
                 suspendCancellableCoroutine { continuation ->
 
@@ -146,6 +155,7 @@ class OfflinePhraseRecognizer(
                             ) = Unit
 
                             override fun onError(error: Int) {
+                                Log.w("PracticeASR", "Recognition failed: code=$error")
                                 // A provider error is not evidence that the patient said the wrong words.
                                 finish(
                                     WordReading(
@@ -187,6 +197,7 @@ class OfflinePhraseRecognizer(
                         context.mainExecutor,
                         object : RecognitionSupportCallback {
                             override fun onError(error: Int) {
+                                Log.w("PracticeASR", "Support check failed: code=$error")
                                 finish(WordReading())
                             }
 
@@ -199,6 +210,8 @@ class OfflinePhraseRecognizer(
                                 val installed =
                                     recognitionSupport
                                         .installedOnDeviceLanguages
+
+                                Log.d("PracticeASR", "Installed on-device languages: $installed")
 
                                 if (
                                     installed.none {
@@ -233,7 +246,10 @@ class OfflinePhraseRecognizer(
                     )
                 }
             // A slow word check should not hold up the level result indefinitely.
-            } ?: WordReading(status = "timeout")
+            } ?: run {
+                Log.w("PracticeASR", "Word checking timed out")
+                WordReading(status = "timeout")
+            }
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) {

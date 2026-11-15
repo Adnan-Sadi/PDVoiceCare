@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import android.util.Log
 
 data class PcmCapture(
     // Temporary mono PCM16 bytes in little-endian order, for optional word checking.
@@ -121,6 +122,14 @@ class PcmRecorder(private val context: Context) {
                 ) {
                     "The microphone could not start."
                 }
+
+                // Check which recording settings and input device the phone is using.
+                Log.d(
+                    "PracticeAudio",
+                    "source=$selectedSource, " +
+                            "sampleRate=${recorder.sampleRate}, " +
+                            "inputType=${recorder.routedDevice?.type}"
+                )
 
                 // Convert the frame duration into the number of PCM samples at this sample rate.
                 val samplesPerFrame =

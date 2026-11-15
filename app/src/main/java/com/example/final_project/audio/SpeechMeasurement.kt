@@ -13,7 +13,7 @@ object SpeechSettings {
     // Need this much audio above the room cutoff before reporting a level.
     const val minimumRetainedMs = 200
     // Keep frames at least this many dB above the measured room background.
-    const val noiseMarginDb = 6.0
+    const val noiseMarginDb = 10.0
     // Keep silence finite when taking log10; this gives a floor of -120 dBFS.
     const val rmsFloor = 0.000001
     // Stop an attempt after 30 seconds if the user has not tapped I'm done.

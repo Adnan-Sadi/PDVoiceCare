@@ -33,6 +33,8 @@ import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.navigation.fragment.findNavController
+import androidx.navigation.navOptions
 
 class PracticeFragment : Fragment(R.layout.fragment_page) {
 
@@ -359,7 +361,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                     primary = summary == null || !state.saving
                 ) {
                     goHome()
-                }
+                }.isEnabled = !state.saving
 
                 ui.action("New practice") {
                     if (allowed()) model.restart()
@@ -458,23 +460,35 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
         }.isEnabled = state.textSizeSp < 40f
 
-        if (state.phase == PracticePhase.ATTEMPT) {
-            ui.action("Hear phrase") {
-                if (allowed() && model.beforePrompt()) {
-                    speak(
-                        plan.phrases[state.phraseIndex],
-                        resumeRecording = true
-                    )
-                }
-            }.isEnabled = !state.paused && speechReady
+        ui.action("Hear phrase") {
+            if (allowed()) {
+                val current = model.state.value
 
-            if (!speechReady) {
-                ui.text(
-                    "Read-aloud is unavailable. " +
-                            "You can read the phrase yourself.",
-                    size = 14f
+                if (current.busy) return@action
+
+                // Only an active recording needs to be cancelled before narration.
+                if (
+                    current.phase == PracticePhase.ATTEMPT &&
+                    !model.beforePrompt()
+                ) {
+                    return@action
+                }
+
+                speak(
+                    plan.phrases[current.phraseIndex],
+                    // Paused practice and completed results must keep the microphone stopped.
+                    resumeRecording =
+                        current.phase == PracticePhase.ATTEMPT &&
+                                !current.paused
                 )
             }
+        }.isEnabled = speechReady && !state.busy
+
+        if (!speechReady) {
+            ui.text(
+                "Read-aloud is unavailable. ",
+                size = 14f
+            )
         }
 
         val feedback = MaterialSwitch(
@@ -767,10 +781,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         // True for Hear phrase; false when reading a completed attempt's feedback.
         resumeRecording: Boolean
     ) {
-        if (
-            !allowed() ||
-            model.state.value.paused
-        ) return
+        if (!allowed()) return
 
         stopSpeech()
 
@@ -866,11 +877,26 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun goHome() {
-        if (allowed()) {
-            stopSpeech()
+        if (!allowed()) return
 
-            (requireActivity() as HomeActivity).open(
-                R.id.patient_home
+        stopSpeech()
+        model.pause()
+
+        val controller = findNavController()
+
+        // Remove practice and return to the existing Home screen.
+        if (!controller.popBackStack(R.id.patient_home, false)) {
+            // Create Home if it is no longer in the active back stack.
+            controller.navigate(
+                R.id.patient_home,
+                null,
+                navOptions {
+                    popUpTo(R.id.patient_graph) {
+                        inclusive = false
+                    }
+                    launchSingleTop = true
+                    restoreState = false
+                }
             )
         }
     }

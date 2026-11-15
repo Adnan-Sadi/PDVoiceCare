@@ -16,7 +16,7 @@ import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
 import com.example.final_project.ui.home.HomeActivity
 import java.time.DayOfWeek
-import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
@@ -24,6 +24,7 @@ import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import android.util.Log
 
 class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
@@ -91,9 +92,16 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     (requireActivity().application as MHealthApplication)
                         .speechRepository
 
+                Log.d("PracticeProgress", "Loading sessions")
                 val sessions = repository.sessions(user.id)
+
+                Log.d("PracticeProgress", "Loading daily progress")
                 val progress = repository.dailyProgress(user.id)
+
+                Log.d("PracticeProgress", "Loading practice plan")
                 val plan = repository.loadPlan(user.id)
+
+                Log.d("PracticeProgress", "Parsing returned practice data")
 
                 if (DemoSession.user?.id != user.id) {
                     return@launch
@@ -112,11 +120,9 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                             it.isNotBlank() && it != "null"
                         } ?: ZoneId.systemDefault().id
 
-                    val date = Instant.parse(
-                        row.getString("started_at")
-                    ).atZone(
-                        ZoneId.of(zone)
-                    )
+                    val date = OffsetDateTime.parse(
+                        row.getString("started_at"))
+                                .atZoneSameInstant(ZoneId.of(zone))
 
                     DemoContent.SessionRecord(
                         date = row.optString("practice_date")
@@ -179,7 +185,10 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 render()
             } catch (exception: CancellationException) {
                 throw exception
-            } catch (_: Exception) {
+            }  catch (exception: Exception) {
+                // Keep the actual error in Logcat so we can identify the failed request or row.
+                Log.e("PracticeProgress", "Practice refresh failed", exception)
+
                 dataError = true
                 render()
             }
