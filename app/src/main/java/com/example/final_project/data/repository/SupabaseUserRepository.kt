@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.jan.supabase.auth.status.SessionStatus
 
 class SupabaseUserRepository(
     // Shared Supabase client; its auth session is also used by practice uploads.
@@ -43,35 +44,7 @@ class SupabaseUserRepository(
                 this.email = email
                 this.password = password
             }
-
-            // Use the authenticated UUID to find the matching application profile.
-            val authUser = checkNotNull(client.auth.currentUserOrNull())
-
-            // RLS limits this response to profiles this account can read.
-            val profiles = JSONArray(
-                client.from("profiles").select().data
-            )
-
-            val users = List(profiles.length()) { index ->
-                val profile = profiles.getJSONObject(index)
-
-                toUser(
-                    profile = profile,
-                    // Auth supplies only the signed-in account's email; other readable profiles have no email field here.
-                    email = if (profile.getString("id") == authUser.id) {
-                        authUser.email.orEmpty()
-                    } else {
-                        ""
-                    }
-                )
-            }
-
-            val user = users.singleOrNull { it.id == authUser.id }
-                ?: error("The signed-in account has no readable profile.")
-
-            currentCoroutineContext().ensureActive()
-            cachedUsers = users
-            user
+            loadSignedInUser()
         } catch (exception: Exception) {
             // A failed or cancelled login must not leave an active client session.
             withContext(NonCancellable) {
@@ -144,6 +117,56 @@ class SupabaseUserRepository(
                 cachedUsers = emptyList()
             }
         }
+    }
+
+    // Restore the account without asking for its email or password again.
+    suspend fun restoreSession(): AppUser? = accountMutex.withLock {
+        client.auth.awaitInitialization()
+
+        if (client.auth.sessionStatus.value is SessionStatus.NotAuthenticated) {
+            cachedUsers = emptyList()
+            return@withLock null
+        }
+
+        // A temporary refresh failure must not be treated as an intentional logout.
+        checkNotNull(client.auth.currentSessionOrNull()) {
+            "The saved sign-in session could not be restored."
+        }
+
+        // Do not clear saved tokens if loading profiles fails temporarily.
+        loadSignedInUser()
+    }
+
+    // Both a new login and a restored session load profiles through the same path.
+    private suspend fun loadSignedInUser(): AppUser {
+        // Use the authenticated UUID to find the matching application profile.
+        val authUser = checkNotNull(client.auth.currentUserOrNull())
+
+        // RLS limits this response to profiles this account can read.
+        val profiles = JSONArray(
+            client.from("profiles").select().data
+        )
+
+        val users = List(profiles.length()) { index ->
+            val profile = profiles.getJSONObject(index)
+
+            toUser(
+                profile = profile,
+                // Auth supplies only the signed-in account's email; other readable profiles have no email field here.
+                email = if (profile.getString("id") == authUser.id) {
+                    authUser.email.orEmpty()
+                } else {
+                    ""
+                }
+            )
+        }
+
+        val user = users.singleOrNull { it.id == authUser.id }
+            ?: error("The signed-in account has no readable profile.")
+
+        currentCoroutineContext().ensureActive()
+        cachedUsers = users
+        return user
     }
 
     // Find an existing account without making another network request.

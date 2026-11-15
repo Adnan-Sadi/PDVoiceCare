@@ -123,6 +123,13 @@ class OfflinePhraseRecognizer(
                     // Late callbacks can arrive after timeout; only resume a request that is still waiting.
                     fun finish(value: WordReading) {
                         if (continuation.isActive) {
+                            // Log whether a transcript arrived without writing its contents to Logcat.
+                            Log.d(
+                                "PracticeASR",
+                                "Finished: status=${value.status}, " +
+                                        "transcriptCharacters=${value.transcript?.length ?: 0}"
+                            )
+
                             continuation.resume(value)
                         }
                     }
@@ -174,6 +181,14 @@ class OfflinePhraseRecognizer(
                                     )
                                     ?.firstOrNull()
                                     ?.takeIf { it.isNotBlank() }
+
+                                Log.d(
+                                    "PracticeASR",
+                                    "onResults: alternatives=" +
+                                            (results?.getStringArrayList(
+                                                SpeechRecognizer.RESULTS_RECOGNITION
+                                            )?.size ?: 0)
+                                )
 
                                 finish(
                                     if (transcript == null) {
@@ -238,7 +253,8 @@ class OfflinePhraseRecognizer(
                                                 }
                                         }
                                     }
-                                } catch (_: Exception) {
+                                } catch (exception: Exception) {
+                                    Log.e("PracticeASR", "Could not start recognition", exception)
                                     finish(WordReading())
                                 }
                             }
@@ -251,8 +267,10 @@ class OfflinePhraseRecognizer(
                 WordReading(status = "timeout")
             }
         } catch (exception: CancellationException) {
+            Log.d("PracticeASR", "Word checking was cancelled")
             throw exception
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
+            Log.e("PracticeASR", "Word checking failed", exception)
             WordReading()
         } finally {
             runCatching { recognizer?.cancel() }

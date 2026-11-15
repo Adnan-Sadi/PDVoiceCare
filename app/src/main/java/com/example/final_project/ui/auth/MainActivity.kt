@@ -23,6 +23,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.seconds
 
 class MainActivity : AppCompatActivity() {
     private lateinit var emailLayout: TextInputLayout
@@ -99,6 +103,70 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
+
+        restoreSavedSession()
+    }
+
+    private fun restoreSavedSession() {
+        if (loginInProgress) return
+
+        // Prevent a password login from racing the saved-session lookup.
+        loginInProgress = true
+        loginButton.isEnabled = false
+        emailInput.isEnabled = false
+        passwordInput.isEnabled = false
+        loginError.isVisible = false
+        loginButton.setText(R.string.opening_saved_account)
+
+        lifecycleScope.launch {
+            try {
+                // A connection problem should not leave the startup screen waiting forever.
+                val user = withTimeout(15.seconds) {
+                    withContext(Dispatchers.IO) {
+                        (application as MHealthApplication)
+                            .userRepository
+                            .restoreSession()
+                    }
+                }
+
+                if (user != null) {
+                    // Existing routing still handles roles and first-login password changes.
+                    openHome(user)
+                }
+                // Without a saved session, leave the normal login form available.
+            } catch (_: TimeoutCancellationException) {
+                showRestoreError()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                showRestoreError()
+            } finally {
+                loginInProgress = false
+
+                if (!isFinishing && !isDestroyed) {
+                    emailInput.isEnabled = true
+                    passwordInput.isEnabled = true
+                    loginButton.isEnabled = true
+                    loginButton.setText(R.string.log_in)
+                }
+            }
+        }
+    }
+
+    private fun showRestoreError() {
+        if (isFinishing || isDestroyed) return
+
+        // Keep the stored session so a temporary connection failure can be retried.
+        showLoginError(R.string.saved_account_unavailable)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.saved_account_title)
+            .setMessage(R.string.saved_account_unavailable)
+            .setPositiveButton(R.string.retry_saved_account) { _, _ ->
+                restoreSavedSession()
+            }
+            .setNegativeButton(R.string.use_login_form, null)
+            .show()
     }
 
     private fun updateAccountHelp() {

@@ -33,4 +33,11 @@
     <string name="temporary_password_notice">Temporary password\nPassword changes are unavailable in this demo. Use only the sample accounts.</string>
     <string name="log_out">Log out</string>
 
+
+    <string name="opening_saved_account">Opening your account…</string>
+    <string name="saved_account_title">Open saved account</string>
+    <string name="saved_account_unavailable">Could not open your saved account. Check your connection and try again, or sign in below.</string>
+    <string name="retry_saved_account">Try again</string>
+    <string name="use_login_form">Use login form</string>
+
 </resources>
