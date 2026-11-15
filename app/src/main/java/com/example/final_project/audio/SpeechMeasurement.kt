@@ -6,19 +6,31 @@ import kotlin.math.sqrt
 
 // All tunable measurement and timing settings live here.
 object SpeechSettings {
+    // Length of one analysis frame in milliseconds; setup and practice use the same size.
     const val frameMs = 20
+    // Capture this much quiet audio before asking for the setup phrase.
     const val quietMs = 2_000
+    // Need this much audio above the room cutoff before reporting a level.
     const val minimumRetainedMs = 200
+    // Keep frames at least this many dB above the measured room background.
     const val noiseMarginDb = 6.0
+    // Keep silence finite when taking log10; this gives a floor of -120 dBFS.
     const val rmsFloor = 0.000001
+    // Stop an attempt after 30 seconds if the user has not tapped I'm done.
     const val maximumAttemptMs = 30_000
+    // Leave a short gap after TTS so the speaker's last sound is not measured.
     const val promptTailMs = 300L
+    // Do not keep the user waiting indefinitely for optional word checking.
     const val recognitionTimeoutMs = 4_000L
+    // One first attempt plus two retries for each phrase.
     const val maximumAttempts = 3
+    // Reference starting value. The running app reads the patient's target from Supabase.
     const val defaultTargetDbfs = -30.0
 
+    // Try 16 kHz first, then common alternatives supported by the handset.
     val sampleRates = listOf(16_000, 48_000, 44_100)
 
+    // Reference phrases for tests; practice displays the phrases fetched in the patient plan.
     val phrases = listOf(
         "Good morning. It is nice to see you.",
         "I would like a glass of water.",
@@ -29,13 +41,20 @@ object SpeechSettings {
 }
 
 data class SpeechReading(
+    // Unrounded median of retained frames. Null means there was not enough usable audio.
     val levelDbfs: Double?,
+    // Number of complete frames at or above the room cutoff.
     val retainedFrames: Int,
+    // All complete frames, including background and silence.
     val totalFrames: Int,
+    // Retained frames that also meet the patient's speaking target.
     val framesMeetingTarget: Int,
+    // Sum of retained frame levels; used for the session's mean frame level.
     val retainedLevelSum: Double,
+    // Frame levels in capture order, saved for later inspection.
     val frameLevels: List<Double>
 ) {
+    // Convert the retained frame count into milliseconds.
     val retainedMs: Int
         get() = retainedFrames * SpeechSettings.frameMs
 }
@@ -43,13 +62,16 @@ data class SpeechReading(
 object SpeechMeasurement {
 
     // PCM16 full scale is 32768. Remove each frame's DC offset before RMS.
+    // samples holds one complete PCM16 frame, before any per-recording scaling.
     fun frameDbfs(samples: ShortArray): Double {
         require(samples.isNotEmpty())
 
+        // Divide by the fixed PCM16 full scale, then find the frame's constant offset.
         val mean = samples.sumOf {
             it.toDouble() / 32768.0
         } / samples.size
 
+        // Average the squared distance from that offset to calculate RMS.
         val power = samples.sumOf {
             val centered = it.toDouble() / 32768.0 - mean
             centered * centered
@@ -63,6 +85,7 @@ object SpeechMeasurement {
     fun median(values: List<Double>): Double {
         require(values.isNotEmpty())
 
+        // Sort a copy so the original frame order stays available for saving.
         val sorted = values.sorted()
         val middle = sorted.size / 2
 
@@ -74,16 +97,20 @@ object SpeechMeasurement {
     }
 
     fun score(
+        // One dBFS value per complete frame from this recording.
         levels: List<Double>,
+        // Room background plus the configured margin; frames below it are ignored.
         cutoffDbfs: Double,
         targetDbfs: Double
     ): SpeechReading {
         require(cutoffDbfs.isFinite() && targetDbfs.isFinite())
 
+        // This is a quiet-room level gate, not a speech classifier; other loud sounds can pass it.
         val retained = levels.filter {
             it.isFinite() && it >= cutoffDbfs
         }
 
+        // A very short sound should produce a missing reading rather than a misleading score.
         val usable =
             retained.size * SpeechSettings.frameMs >=
                     SpeechSettings.minimumRetainedMs
@@ -100,6 +127,7 @@ object SpeechMeasurement {
         )
     }
 
+    // Check missing or quiet audio before word matching so feedback uses that priority.
     fun outcome(
         levelDbfs: Double?,
         targetDbfs: Double,
@@ -124,6 +152,7 @@ object SpeechMeasurement {
 // Repeated words in the prompt must occur at least that many times.
 object PhraseMatcher {
 
+    // Expand common contractions, then count each word without punctuation or case differences.
     private fun words(text: String): Map<String, Int> {
         val normalized = text.lowercase(java.util.Locale.US)
             .replace(Regex("\\bi['’]m\\b"), "i am")
@@ -142,6 +171,7 @@ object PhraseMatcher {
         transcript: String
     ): Boolean {
         val expected = words(phrase)
+        // Extra words are allowed, but repeated prompt words still need enough occurrences.
         val actual = words(transcript)
 
         return expected.isNotEmpty() &&

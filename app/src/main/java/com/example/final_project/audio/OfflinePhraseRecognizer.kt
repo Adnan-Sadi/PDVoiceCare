@@ -24,7 +24,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 data class WordReading(
+    // Text returned by the recognizer. Null means there is no transcript to compare.
     val transcript: String? = null,
+    // Keep the reason separate from phrase correctness so missing recognition is not a failure.
     val status: String = "unavailable"
 )
 
@@ -35,6 +37,7 @@ class OfflinePhraseRecognizer(
 ) {
 
     suspend fun transcribe(
+        // Use the same completed recording that was scored for speaking level.
         capture: PcmCapture
     ): WordReading = withContext(Dispatchers.Main.immediate) {
         if (
@@ -45,9 +48,12 @@ class OfflinePhraseRecognizer(
             return@withContext WordReading()
         }
 
+        // Keep a handle for cleanup even if setup or recognition fails halfway through.
         var recognizer: SpeechRecognizer? = null
+        // These descriptors carry PCM to the service and must close on timeout or cancellation.
         var pipe: Array<ParcelFileDescriptor>? = null
 
+        // Write PCM on IO; SpeechRecognizer itself is created and controlled on the main thread.
         val writerScope = CoroutineScope(
             SupervisorJob() + Dispatchers.IO
         )
@@ -58,9 +64,11 @@ class OfflinePhraseRecognizer(
 
             recognizer = engine
 
+            // End 0 is read by the recognizer. End 1 is where this app writes the recorded bytes.
             val descriptors = ParcelFileDescriptor.createPipe()
             pipe = descriptors
 
+            // Pass the recording format explicitly so the service does not assume the wrong sample rate.
             val intent = Intent(
                 RecognizerIntent.ACTION_RECOGNIZE_SPEECH
             ).apply {
@@ -103,6 +111,7 @@ class OfflinePhraseRecognizer(
             ) {
                 suspendCancellableCoroutine { continuation ->
 
+                    // Late callbacks can arrive after timeout; only resume a request that is still waiting.
                     fun finish(value: WordReading) {
                         if (continuation.isActive) {
                             continuation.resume(value)
@@ -148,6 +157,7 @@ class OfflinePhraseRecognizer(
                             override fun onResults(
                                 results: Bundle?
                             ) {
+                                // Use the provider's first complete result; do not substitute the expected phrase.
                                 val transcript = results
                                     ?.getStringArrayList(
                                         SpeechRecognizer.RESULTS_RECOGNITION
@@ -171,6 +181,7 @@ class OfflinePhraseRecognizer(
                         }
                     )
 
+                    // Ask the installed service about this request before sending the recording.
                     engine.checkRecognitionSupport(
                         intent,
                         context.mainExecutor,
@@ -184,6 +195,7 @@ class OfflinePhraseRecognizer(
                             ) {
                                 if (!continuation.isActive) return
 
+                                // Only use an already installed English model; this flow does not request downloads.
                                 val installed =
                                     recognitionSupport
                                         .installedOnDeviceLanguages
@@ -220,6 +232,7 @@ class OfflinePhraseRecognizer(
                         }
                     )
                 }
+            // A slow word check should not hold up the level result indefinitely.
             } ?: WordReading(status = "timeout")
         } catch (exception: CancellationException) {
             throw exception
@@ -233,6 +246,7 @@ class OfflinePhraseRecognizer(
                 runCatching { it.close() }
             }
 
+            // Closing the pipe above also lets a blocked writer stop using the PCM buffer.
             writerScope.cancel()
         }
     }

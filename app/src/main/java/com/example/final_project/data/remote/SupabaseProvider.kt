@@ -6,6 +6,7 @@ import io.github.jan.supabase.postgrest.Postgrest
 
 object SupabaseProvider {
 
+    // Create one client on first use and share its auth session across both repositories.
     val client by lazy {
         createSupabaseClient(
             supabaseUrl = "https://fmrporuwrdsvwemulfrv.supabase.co",

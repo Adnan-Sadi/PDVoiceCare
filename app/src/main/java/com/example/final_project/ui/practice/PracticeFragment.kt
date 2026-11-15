@@ -36,25 +36,41 @@ import kotlinx.coroutines.launch
 
 class PracticeFragment : Fragment(R.layout.fragment_page) {
 
+    // Keeps the run's results and current phrase when this view is recreated.
     private val model: PracticeViewModel by viewModels()
 
+    // Container for the current stage's controls; clear this reference when the view is destroyed.
     private var content: LinearLayout? = null
+    // The end-practice confirmation, dismissed when leaving the screen.
     private var dialog: AlertDialog? = null
+    // Device read-aloud engine; it is separate from speech-to-text recognition.
     private var tts: TextToSpeech? = null
+    // True only after an installed offline English voice has been selected.
     private var speechReady = false
+    // Reject initialization callbacks from a TTS engine attached to an older view.
     private var speechGeneration = 0
+    // Gives each read-aloud request a different ID.
     private var utteranceNumber = 0
+    // Only this utterance's completion callback may restart recording.
     private var currentUtterance: String? = null
+    // Read-aloud of a phrase resumes capture; spoken result feedback does not.
     private var promptResumesRecording = false
+    // Pending delay after TTS, cancelled if another action or a pause replaces it.
     private var promptJob: Job? = null
+    // Remembers the user's requested check while permission returns; permission itself is checked again.
     private var pendingRoomCheck = false
+    // Compare non-meter values so new audio frames do not recreate the buttons.
     private var lastRendered: PracticeUiState? = null
+    // Avoid speaking the same result again on repeated state updates.
     private var lastSpokenAttempt: String? = null
+    // Keep view references so live level/countdown updates can change just these controls.
     private var meter: LinearProgressIndicator? = null
     private var meterLabel: TextView? = null
     private var countdownLabel: TextView? = null
+    // Enable I'm done only once the recorder has delivered its first meter update.
     private var recordButton: MaterialButton? = null
 
+    // The callback may arrive before onResume, so defer starting until the screen is active.
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -163,6 +179,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Use this before user actions and delayed callbacks so an old screen cannot start recording.
     private fun allowed(): Boolean {
         val host = activity as? HomeActivity ?: return false
 
@@ -174,6 +191,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 )
     }
 
+    // state is the latest screen snapshot. Rendering builds views; the ViewModel owns recording work.
     private fun render(state: PracticeUiState) {
         val content = content ?: return
         content.removeAllViews()
@@ -394,6 +412,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         updateMeter(state)
     }
 
+    // ui adds controls to the page; state supplies the current phrase, retry count, and result.
     private fun renderPhrase(
         ui: DemoViews,
         state: PracticeUiState
@@ -580,6 +599,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Update existing views for live frames instead of rebuilding the entire page.
     private fun updateMeter(state: PracticeUiState) {
         val level = state.liveLevel
 
@@ -610,6 +630,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Check the current permission each time; Android can revoke a previous or one-time grant.
     private fun requestMicrophone() {
         if (!allowed()) return
 
@@ -658,6 +679,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Run action after stopping earlier narration and leaving a short gap for the speaker to settle.
     private fun afterPrompt(action: () -> Unit) {
         if (!allowed()) return
 
@@ -672,6 +694,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Choose an already installed offline voice so practice never depends on TTS downloads.
     private fun initializeSpeech() {
         val generation = ++speechGeneration
         val context = requireContext().applicationContext
@@ -741,6 +764,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
 
     private fun speak(
         message: String,
+        // True for Hear phrase; false when reading a completed attempt's feedback.
         resumeRecording: Boolean
     ) {
         if (
@@ -783,6 +807,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Ignore completion/error callbacks that belong to narration we already stopped.
     private fun promptFinished(id: String?) {
         activity?.runOnUiThread {
             if (
@@ -812,6 +837,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         tts?.stop()
     }
 
+    // Pause before opening the dialog so audio is not captured while the user decides.
     private fun showEndDialog() {
         if (!allowed()) return
 
@@ -849,6 +875,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    // Round for display only. Scoring and stored results still use the full Double value.
     private fun format(value: Double): String {
         return String.format(Locale.US, "%.1f", value)
     }

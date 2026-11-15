@@ -9,7 +9,9 @@ import org.junit.Test
 class SpeechMeasurementTest {
 
     private fun sine(
+        // Peak amplitude in PCM16 sample units; changing this should change the measured dBFS.
         amplitude: Int,
+        // Constant sample offset used to check that frame-mean subtraction works.
         dc: Int = 0
     ): ShortArray = ShortArray(320) { index ->
         (
@@ -110,6 +112,7 @@ class SpeechMeasurementTest {
     }
 
     @Test
+    // -30.04 may display as -30.0, but it must still fail a -30 dBFS target.
     fun medianDoesNotRoundBeforeTargetComparison() {
         val reading = SpeechMeasurement.score(
             List(10) { -30.04 },
@@ -125,6 +128,7 @@ class SpeechMeasurementTest {
     }
 
     @Test
+    // A single loud frame should not pull the median toward its level.
     fun medianIgnoresBackgroundAndDoesNotAverageOutliers() {
         val levels =
             List(40) { -70.0 } +
@@ -147,6 +151,7 @@ class SpeechMeasurementTest {
     }
 
     @Test
+    // The room cutoff must be strictly below the target, including at the exact boundary.
     fun cutoffAtTargetRequiresQuieterRoom() {
         assertFalse(
             SpeechMeasurement.roomIsUsable(

@@ -20,21 +20,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class SpeechPracticeRepository(
+    // Application context is used only to locate this app's private pending-save folder.
     context: Context,
+    // Share the signed-in client so database requests carry the current user's session.
     private val client: SupabaseClient
 ) {
+    // Keep pending results outside Android backup. These files contain levels, not raw PCM.
     private val pendingDirectory =
         File(context.noBackupFilesDir, "pending_practice")
 
+    // Avoid reading or deleting a pending file while another save is writing it.
     private val pendingMutex = Mutex()
 
     suspend fun loadPlan(
+        // Supabase profile UUID of the patient whose plan is being loaded.
         patientId: String
     ): PracticePlan = withContext(Dispatchers.IO) {
         check(
             client.auth.currentUserOrNull()?.id == patientId
         )
 
+        // The plan is fetched at session setup, rather than taking the target from demo fixtures.
         val rows = JSONArray(
             client.from("practice_plans").select {
                 filter {
@@ -73,6 +79,7 @@ class SpeechPracticeRepository(
     }
 
     suspend fun save(
+        // Use the frozen session snapshot again on retry so its ID and contents stay unchanged.
         session: PracticeSession
     ) = withContext(Dispatchers.IO) {
         pendingMutex.withLock {
@@ -80,6 +87,7 @@ class SpeechPracticeRepository(
 
             pendingDirectory.mkdirs()
 
+            // One file per session UUID keeps a failed network upload available for another attempt.
             val file = AtomicFile(
                 File(
                     pendingDirectory,
@@ -100,12 +108,14 @@ class SpeechPracticeRepository(
                 throw exception
             }
 
+            // Delete the local result only after the server accepts the complete session.
             upload(payload)
             file.delete()
         }
     }
 
     suspend fun retryPending(
+        // Retry only files owned by this patient; another account's pending results stay on the phone.
         patientId: String
     ) = withContext(Dispatchers.IO) {
         pendingMutex.withLock {
@@ -133,6 +143,7 @@ class SpeechPracticeRepository(
     }
 
     suspend fun sessions(
+        // Filter history by patient; server-side row policies still control who can read it.
         patientId: String
     ): JSONArray = withContext(Dispatchers.IO) {
         JSONArray(
@@ -145,6 +156,7 @@ class SpeechPracticeRepository(
     }
 
     suspend fun dailyProgress(
+        // Read totals from the database view so retries and repeated sessions do not inflate daily counts.
         patientId: String
     ): JSONArray = withContext(Dispatchers.IO) {
         JSONArray(
@@ -156,6 +168,7 @@ class SpeechPracticeRepository(
         )
     }
 
+    // Keep account checks and the RPC call together for new saves and queued retries.
     private suspend fun upload(payload: JSONObject) {
         check(
             client.auth.currentUserOrNull()?.id ==
@@ -186,6 +199,7 @@ class SpeechPracticeRepository(
             }
         }
 
+        // p_session must match the argument name of the Supabase save_vocal_practice function.
         client.postgrest.rpc(
             "save_vocal_practice",
             buildJsonObject {
@@ -202,18 +216,22 @@ class SpeechPracticeRepository(
     private fun payload(
         session: PracticeSession
     ): JSONObject {
+        // Total retained audio frames across all attempts, including retries.
         val retained = session.attempts.sumOf {
             it.reading.retainedFrames
         }
 
+        // Frames meeting the target, used for the speaking-time percentage.
         val reached = session.attempts.sumOf {
             it.reading.framesMeetingTarget
         }
 
+        // Used for the mean retained-frame dBFS statistic, separate from each attempt's median score.
         val levelSum = session.attempts.sumOf {
             it.reading.retainedLevelSum
         }
 
+        // Use the recording's saved settings rather than whatever defaults may be configured later.
         val inputInfo = JSONObject(session.inputInfo)
 
         return JSONObject()
@@ -266,6 +284,7 @@ class SpeechPracticeRepository(
                         JSONObject()
                             .put("id", attempt.id)
                             .put(
+                                // Kotlin list positions start at zero; the database stores phrase positions starting at one.
                                 "phrase_index",
                                 attempt.phraseIndex + 1
                             )
@@ -279,6 +298,7 @@ class SpeechPracticeRepository(
                                 attempt.recordedAt
                             )
                             .put(
+                                // Send an explicit JSON null for missing readings. Zero would mean full-scale audio.
                                 "level_dbfs",
                                 attempt.reading.levelDbfs
                                     ?: JSONObject.NULL

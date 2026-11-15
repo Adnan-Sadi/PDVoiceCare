@@ -8,8 +8,11 @@ import org.junit.Test
 class PracticeSessionTest {
 
     private fun attempt(
+        // Zero-based phrase position used by the app model.
         index: Int,
+        // One-based attempt number for this phrase.
         number: Int,
+        // Null builds a missing reading; a number builds enough retained frames for a usable score.
         level: Double?
     ): PracticeAttempt {
         val reading = if (level == null) {
@@ -48,6 +51,7 @@ class PracticeSessionTest {
     }
 
     private fun session(
+        // Finished attempt records used to test summary counts without opening a microphone.
         attempts: List<PracticeAttempt>
     ) = PracticeSession(
         id = "id",
@@ -107,6 +111,7 @@ class PracticeSessionTest {
     }
 
     @Test
+    // Quiet audio takes priority over missing words, while unavailable word checking is not a failure.
     fun feedbackPrioritizesLevelOverWordFailure() {
         assertEquals(
             "below_target",

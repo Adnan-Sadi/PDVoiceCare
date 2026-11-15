@@ -20,6 +20,7 @@ object SessionRouter {
     fun openCurrentScreen(activity: Activity) {
         val user = DemoSession.user
 
+        // Choose the next screen from the signed-in profile, including the first-login password step.
         val destination = when {
             user == null -> MainActivity::class.java
             user.firstLogin -> ChangePasswordActivity::class.java
@@ -40,6 +41,7 @@ object SessionRouter {
         // Ignore repeated logout taps after the local account has been cleared.
         if (DemoSession.user == null) return
 
+        // Clear screen access immediately while the repository finishes signing out.
         DemoSession.clear()
 
         activity.lifecycleScope.launch {

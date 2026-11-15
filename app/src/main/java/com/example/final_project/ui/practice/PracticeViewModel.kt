@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// The fragment uses these stages to decide which practice controls to show.
 enum class PracticePhase {
     LOADING,
     SETUP,
@@ -38,22 +39,39 @@ enum class PracticePhase {
     ERROR
 }
 
+// Screen values only. Temporary PCM stays in the recorder/recognizer and is never stored here.
 data class PracticeUiState(
+    // Current stage, from loading the plan through setup, recording, and summary.
     val phase: PracticePhase = PracticePhase.LOADING,
+    // Plan fetched before setup; null until loading succeeds.
     val plan: PracticePlan? = null,
+    // A paused run needs an explicit resume before recording continues.
     val paused: Boolean = false,
+    // True while the current microphone capture is running.
     val listening: Boolean = false,
+    // Optional word checking is still pending, so retry/continue must wait.
     val busy: Boolean = false,
+    // Current phrase position in the plan, starting at zero.
     val phraseIndex: Int = 0,
+    // Current attempt number for this phrase, starting at one.
     val attempt: Int = 1,
+    // Remaining whole seconds shown during the quiet-room check.
     val countdown: Int = 2,
+    // Latest frame shown by the meter; this is not the final median score.
     val liveLevel: Double? = null,
+    // Unrounded score for the finished attempt, or null for insufficient usable audio.
     val resultLevel: Double? = null,
+    // Instruction or feedback shown for the current stage.
     val message: String = "",
+    // Finished measurements from this run; optional word results update the same attempt ID.
     val attempts: List<PracticeAttempt> = emptyList(),
+    // Patient's phrase-text size, bounded by the Smaller/Larger text controls.
     val textSizeSp: Float = 30f,
+    // Whether completed-attempt feedback should also be read aloud.
     val spokenFeedback: Boolean = false,
+    // Prevents another save request while the current queue/write/upload is running.
     val saving: Boolean = false,
+    // Upload status displayed in the summary.
     val saveMessage: String = ""
 )
 
@@ -70,21 +88,34 @@ class PracticeViewModel(
     private val mutableState =
         MutableStateFlow(PracticeUiState())
 
+    // Expose a read-only stream; the fragment should request actions instead of changing state itself.
     val state = mutableState.asStateFlow()
 
+    // Bind this retained ViewModel to one account so its results cannot appear under another user.
     var patientId: String = ""
         private set
 
+    // Current room-check or phrase-recording task, including its optional word check.
     private var captureJob: Job? = null
+    // Changes whenever capture is cancelled; old callbacks must match this value before updating the UI.
     private var operation = 0
+    // Quiet-room median for this run. It sets the retention cutoff, not the speaking target.
     private var backgroundDbfs: Double? = null
+    // Recording format and settings captured during setup, saved with the session.
     private var inputInfo = "{}"
+    // Created after Begin practice. Reuse it on upload retries.
     private var sessionId: String? = null
+    // UTC start time of practice, excluding the microphone setup.
     private var startedAt: String? = null
+    // Local date when practice starts; the daily goal uses this date even if the run crosses midnight.
     private var practiceDate = ""
+    // Time zone captured with the local date so history can use the original recording context.
     private var zoneId = ""
+    // Monotonic start time of the current active stretch, in milliseconds.
     private var activeSince: Long? = null
+    // Accumulated active time before the current stretch; pauses are left out.
     private var activeMs = 0L
+    // Frozen summary reused by Retry save; do not rebuild it with a different end time.
     private var finalSession: PracticeSession? = null
 
     fun bind(id: String): Boolean {
@@ -97,6 +128,7 @@ class PracticeViewModel(
         return patientId == id
     }
 
+    // An active run keeps its original plan so later edits cannot change targets midway through it.
     fun loadPlan() {
         if (sessionId != null) return
 
@@ -134,6 +166,7 @@ class PracticeViewModel(
         }
     }
 
+    // change is the amount to add to the phrase size, in sp.
     fun resizeText(change: Float) {
         mutableState.value = mutableState.value.copy(
             textSizeSp =
@@ -148,6 +181,7 @@ class PracticeViewModel(
         )
     }
 
+    // Start a fresh background estimate and setup phrase. Neither is a practice attempt.
     fun startCheck() {
         val plan = state.value.plan ?: return
 
@@ -186,6 +220,7 @@ class PracticeViewModel(
                             SpeechSettings.frameMs
                 )
 
+                // Use the middle quiet-frame level so a brief noise is less likely to dominate the room estimate.
                 val background =
                     SpeechMeasurement.median(quiet.levels)
 
@@ -204,6 +239,7 @@ class PracticeViewModel(
                     return@launch
                 }
 
+                // The speech cutoff must stay below the assigned target or the room check must be repeated.
                 backgroundDbfs = background
                 inputInfo = quiet.inputInfo
 
@@ -257,6 +293,7 @@ class PracticeViewModel(
         }
     }
 
+    // Start the real session only after setup succeeds; the sample phrase stays outside the attempt list.
     fun beginPractice() {
         if (
             state.value.phase != PracticePhase.READY ||
@@ -294,6 +331,7 @@ class PracticeViewModel(
         cancelCapture()
 
         val token = operation
+        // Timestamp the start of this recording, rather than the later word-check completion.
         val recordedAt = Instant.now().toString()
         val phraseIndex = state.value.phraseIndex
         val number = state.value.attempt
@@ -425,12 +463,14 @@ class PracticeViewModel(
         }
     }
 
+    // token identifies the current capture, level is dBFS, and elapsed is captured audio time in ms.
     private suspend fun updateMeter(
         token: Int,
         level: Double,
         elapsed: Int,
         quiet: Boolean = false
     ) {
+        // Limit meter updates to about ten per second instead of rebuilding UI for every 20 ms frame.
         if (elapsed % 100 != 0) return
 
         withContext(Dispatchers.Main.immediate) {
@@ -480,6 +520,7 @@ class PracticeViewModel(
         return true
     }
 
+    // Keep completed attempts, but cancel the unfinished recording or pending word-check work.
     fun pause() {
         if (
             state.value.phase in listOf(
@@ -536,6 +577,7 @@ class PracticeViewModel(
         }
     }
 
+    // Retry the same phrase with the next attempt number; earlier results remain in the history.
     fun retry() {
         if (
             state.value.paused ||
@@ -552,6 +594,7 @@ class PracticeViewModel(
         startAttempt()
     }
 
+    // Continue is allowed even after a below-target or missing reading; summary counts use usable attempts.
     fun next() {
         if (
             state.value.paused ||
@@ -572,6 +615,7 @@ class PracticeViewModel(
         }
     }
 
+    // completed means the five-phrase flow was finished, not that every phrase reached its target.
     fun end(completed: Boolean = false) {
         if (state.value.phase == PracticePhase.SUMMARY) return
 
@@ -646,6 +690,7 @@ class PracticeViewModel(
         }
     }
 
+    // A new run needs another room check and a fresh plan; keep only the reading/narration preferences.
     fun restart() {
         if (state.value.saving) return
 
@@ -668,6 +713,7 @@ class PracticeViewModel(
 
     fun summary(): PracticeSession? = finalSession
 
+    // Use elapsed device time for duration so changes to the wall clock do not distort it.
     private fun stopClock() {
         activeSince?.let {
             activeMs += SystemClock.elapsedRealtime() - it
@@ -676,6 +722,7 @@ class PracticeViewModel(
         activeSince = null
     }
 
+    // Invalidate callbacks before cancelling the job, then stop the native microphone immediately.
     private fun cancelCapture() {
         operation += 1
         captureJob?.cancel()

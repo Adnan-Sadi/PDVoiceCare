@@ -27,22 +27,32 @@ import kotlinx.coroutines.launch
 
 class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
+    // Use the phone's current local day, rather than the fixed date in the demo fixtures.
     private val today: String
         get() = LocalDate.now().toString()
 
+    // Calendar selection kept when this screen is recreated.
     private var selectedDate = today
+    // Live Supabase sessions converted to the existing display model for dates and summary cards.
     private var practiceRecords =
         emptyList<DemoContent.SessionRecord>()
 
+    // Each date maps to practiced-phrase count and target-reaching phrase count.
     private var dailyCounts =
         emptyMap<String, Pair<Int, Int>>()
 
+    // Clear cached results if this fragment is shown for a different signed-in patient.
     private var dataPatientId: String? = null
+    // Distinguish an empty history from history that has not loaded yet.
     private var dataLoaded = false
+    // Show a refresh error while keeping any earlier successfully loaded results.
     private var dataError = false
+    // Target from the current plan, displayed with the patient's plan details.
     private var targetDbfs: Double? = null
+    // Cancel an older refresh before starting another one.
     private var progressJob: Job? = null
 
+    // date is a local YYYY-MM-DD key matching practice_daily_progress.
     private fun daySummary(date: String): String {
         if (!dataLoaded) {
             return "Practice progress is not loaded."
@@ -61,6 +71,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 }
     }
 
+    // Refresh on return from practice so uploaded results appear on Home and Progress.
     private fun refreshPractice() {
         val user = DemoSession.user ?: return
 
@@ -95,6 +106,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 ) { index ->
                     val row = sessions.getJSONObject(index)
 
+                    // Use the recording's time zone when displaying its UTC timestamp.
                     val zone = row.optString("zone_id")
                         .takeIf {
                             it.isNotBlank() && it != "null"
@@ -261,6 +273,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     clinicianName(user.assignedClinicianId)
         }
 
+        // The existing weekly plan counts completed weekday goals from Monday through today.
         fun weekText(): String {
             if (!dataLoaded) {
                 return "Practice progress is not loaded."

@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class SupabaseUserRepository(
+    // Shared Supabase client; its auth session is also used by practice uploads.
     private val client: SupabaseClient
 ) {
 
@@ -28,6 +29,7 @@ class SupabaseUserRepository(
     @Volatile
     private var cachedUsers: List<AppUser> = emptyList()
 
+    // Return null for incorrect credentials; let connection or profile errors reach the login error handler.
     suspend fun authenticate(
         email: String,
         password: String
@@ -42,6 +44,7 @@ class SupabaseUserRepository(
                 this.password = password
             }
 
+            // Use the authenticated UUID to find the matching application profile.
             val authUser = checkNotNull(client.auth.currentUserOrNull())
 
             // RLS limits this response to profiles this account can read.
@@ -54,6 +57,7 @@ class SupabaseUserRepository(
 
                 toUser(
                     profile = profile,
+                    // Auth supplies only the signed-in account's email; other readable profiles have no email field here.
                     email = if (profile.getString("id") == authUser.id) {
                         authUser.email.orEmpty()
                     } else {
@@ -86,6 +90,7 @@ class SupabaseUserRepository(
     }
 
     suspend fun changeTemporaryPassword(
+        // UUID of the current account, checked again before changing its password.
         userId: String,
         newPassword: String
     ): AppUser = accountMutex.withLock {
@@ -95,6 +100,7 @@ class SupabaseUserRepository(
         val user = requireNotNull(userById(userId))
         require(user.firstLogin)
 
+        // Auth password and profile flag are separate requests; the password may change even if the flag update fails.
         client.auth.updateUser {
             password = newPassword
         }
@@ -153,6 +159,7 @@ class SupabaseUserRepository(
         }
     }
 
+    // Use both IDs when opening a patient's nested clinician screen; a readable cache entry alone is not enough.
     fun assignedPatient(
         clinicianId: String,
         patientId: String
@@ -163,7 +170,9 @@ class SupabaseUserRepository(
     }
 
     private fun toUser(
+        // Profile row returned by the Data API. Its role strings must match UserRole enum names.
         profile: JSONObject,
+        // Email from Auth for the signed-in account, or an empty string for another visible profile.
         email: String
     ): AppUser {
         return AppUser(
