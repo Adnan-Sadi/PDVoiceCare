@@ -257,10 +257,10 @@ class PracticeViewModel(
 
                 if (token != operation) return@launch
 
-                val reading = SpeechMeasurement.score(
-                    sample.levels,
-                    background + SpeechSettings.noiseMarginDb,
-                    plan.targetDbfs
+                val reading = SpeechMeasurement.scoreSpeech(
+                    levels = sample.levels,
+                    speechFrames = sample.speechFrames,
+                    targetDbfs = plan.targetDbfs
                 )
 
                 mutableState.value = state.value.copy(
@@ -352,10 +352,10 @@ class PracticeViewModel(
 
                 if (token != operation) return@launch
 
-                val reading = SpeechMeasurement.score(
-                    capture.levels,
-                    background + SpeechSettings.noiseMarginDb,
-                    plan.targetDbfs
+                val reading = SpeechMeasurement.scoreSpeech(
+                    levels = capture.levels,
+                    speechFrames = capture.speechFrames,
+                    targetDbfs = plan.targetDbfs
                 )
 
                 val preliminaryOutcome =

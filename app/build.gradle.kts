@@ -58,5 +58,8 @@ dependencies {
     implementation(libs.supabase.postgrest)
     implementation(libs.ktor.client.okhttp)
 
+    // Webrtc VAD
+    implementation(libs.android.vad.webrtc)
+
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }

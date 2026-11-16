@@ -37,7 +37,9 @@ data class PcmCapture(
     // Measured dBFS values for complete frames, in recording order.
     val levels: List<Double>,
     // Recording settings as JSON; save these alongside the results.
-    val inputInfo: String
+    val inputInfo: String,
+    // Same order and length as levels; true means the detector identified speech.
+    val speechFrames: List<Boolean>
 )
 
 // Owns one microphone at a time. Raw PCM exists only while this attempt is evaluated.
@@ -94,11 +96,14 @@ class PcmRecorder(private val context: Context) {
             val recorder = createRecorder()
             val effects = mutableListOf<AudioEffect>()
             val levels = mutableListOf<Double>()
+            val speechFrames = mutableListOf<Boolean>()
+            var detector: SpeechDetector? = null
             // Collect raw bytes only in memory; these are not part of the upload payload.
             val pcm = ByteArrayOutputStream()
 
             try {
                 active.set(recorder)
+                detector = SpeechDetector(recorder.sampleRate)
                 disableEffects(recorder, effects)
 
                 val manager = context.getSystemService(
@@ -177,6 +182,11 @@ class PcmRecorder(private val context: Context) {
 
                         levels.add(level)
 
+                        // Keep the decision alongside the level, while leaving the PCM untouched.
+                        speechFrames.add(
+                            detector.isSpeech(frame)
+                        )
+
                         if (keepPcm) {
                             frame.forEach { sample ->
                                 val value = sample.toInt()
@@ -217,11 +227,13 @@ class PcmRecorder(private val context: Context) {
                         SpeechSettings.noiseMarginDb
                     )
                     .put("rms_floor", SpeechSettings.rmsFloor)
-                    .put("detector", "quiet_room_level_gate")
-                    .put(
-                        "scoring",
-                        "median_retained_frame_dbfs_v1"
-                    )
+                    .put("detector", "webrtc_vad_2.0.10")
+                    .put("vad_mode", SpeechSettings.vadMode)
+                    .put("vad_speech_duration_ms", SpeechSettings.vadSpeechDurationMs)
+                    .put("vad_silence_duration_ms", SpeechSettings.vadSilenceDurationMs)
+                    .put("speech_level_gate_used", false)
+                    .put("cutoff_role", "room_suitability_only")
+                    .put("scoring", "median_vad_speech_frame_dbfs_v1")
                     .put("normalization", false)
                     .put("attached_effects_disabled", true)
                     .put(
@@ -235,7 +247,8 @@ class PcmRecorder(private val context: Context) {
                     pcm = pcm.toByteArray(),
                     sampleRate = recorder.sampleRate,
                     levels = levels.toList(),
-                    inputInfo = info
+                    inputInfo = info,
+                    speechFrames = speechFrames.toList()
                 )
             } finally {
                 // A partial frame and any cancelled attempt are never returned or saved.
@@ -247,6 +260,8 @@ class PcmRecorder(private val context: Context) {
                     runCatching { it.release() }
                 }
 
+                // Release native VAD resources on success, pause, cancellation, or failure.
+                runCatching { detector?.close() }
                 recorder.release()
                 pcm.reset()
             }

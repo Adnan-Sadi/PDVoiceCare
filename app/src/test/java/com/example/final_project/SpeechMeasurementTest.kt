@@ -128,6 +128,38 @@ class SpeechMeasurementTest {
     }
 
     @Test
+    fun vadScoringExcludesNonSpeechAndPreservesSoftSpeechLevel() {
+        // Even loud frames must be excluded when they are classified as non-speech.
+        val levels = List(20) { -15.0 } + List(10) { -40.0 }
+        val speechFrames = List(20) { false } + List(10) { true }
+
+        val reading = SpeechMeasurement.scoreSpeech(
+            levels = levels,
+            speechFrames = speechFrames,
+            targetDbfs = -30.0
+        )
+
+        assertEquals(30, reading.totalFrames)
+        assertEquals(10, reading.retainedFrames)
+        assertEquals(200, reading.retainedMs)
+        assertEquals(-40.0, requireNotNull(reading.levelDbfs), 0.000001)
+        assertEquals(0, reading.framesMeetingTarget)
+    }
+
+    @Test
+    fun vadScoringRequiresEnoughDetectedSpeech() {
+        // Plenty of recorded audio is insufficient if only 180 ms contains speech.
+        val reading = SpeechMeasurement.scoreSpeech(
+            levels = List(100) { -25.0 },
+            speechFrames = List(100) { index -> index < 9 },
+            targetDbfs = -30.0
+        )
+
+        assertEquals(180, reading.retainedMs)
+        assertNull(reading.levelDbfs)
+    }
+
+    @Test
     // A single loud frame should not pull the median toward its level.
     fun medianIgnoresBackgroundAndDoesNotAverageOutliers() {
         val levels =
@@ -153,21 +185,37 @@ class SpeechMeasurementTest {
     @Test
     // The room cutoff must be strictly below the target, including at the exact boundary.
     fun cutoffAtTargetRequiresQuieterRoom() {
+        val targetDbfs = -30.0
+
+        // Calculate the background boundary from the configured margin.
+        // This keeps the test valid when we tune the room-check setting.
+        val boundaryBackground =
+            targetDbfs - SpeechSettings.noiseMarginDb
+
+        // Exactly reaching the target means the room is unsuitable.
         assertFalse(
             SpeechMeasurement.roomIsUsable(
-                -36.0,
-                -30.0
+                boundaryBackground,
+                targetDbfs
             )
         )
 
+        // A slightly quieter room should pass.
         assertTrue(
             SpeechMeasurement.roomIsUsable(
-                -36.01,
-                -30.0
+                boundaryBackground - 0.01,
+                targetDbfs
+            )
+        )
+
+        // A slightly noisier room should fail.
+        assertFalse(
+            SpeechMeasurement.roomIsUsable(
+                boundaryBackground + 0.01,
+                targetDbfs
             )
         )
     }
-
     @Test
     fun wordsAllowExtraWordsAndPunctuationButRequireEveryOccurrence() {
         assertTrue(

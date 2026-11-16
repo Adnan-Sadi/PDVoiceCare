@@ -12,7 +12,8 @@ object SpeechSettings {
     const val quietMs = 2_000
     // Need this much audio above the room cutoff before reporting a level.
     const val minimumRetainedMs = 200
-    // Keep frames at least this many dB above the measured room background.
+    // Room suitability margin only. this check still reject a background level too close to the silence noise level.
+    // VAD chooses which speech frames are scored.
     const val noiseMarginDb = 10.0
     // Keep silence finite when taking log10; this gives a floor of -120 dBFS.
     const val rmsFloor = 0.000001
@@ -28,7 +29,15 @@ object SpeechSettings {
     const val defaultTargetDbfs = -30.0
 
     // Try 16 kHz first, then common alternatives supported by the handset.
-    val sampleRates = listOf(16_000, 48_000, 44_100)
+    val sampleRates = listOf(16_000, 48_000)
+
+    // Start with a less aggressive mode so soft speech has a chance to be detected.
+    const val vadMode = "NORMAL"
+
+    // Do not add extra smoothing that labels long pauses as speech.
+    // The separate minimumRetainedMs requirement still applies.
+    const val vadSpeechDurationMs = 0
+    const val vadSilenceDurationMs = 0
 
     // Reference phrases for tests; practice displays the phrases fetched in the patient plan.
     val phrases = listOf(
@@ -52,7 +61,9 @@ data class SpeechReading(
     // Sum of retained frame levels; used for the session's mean frame level.
     val retainedLevelSum: Double,
     // Frame levels in capture order, saved for later inspection.
-    val frameLevels: List<Double>
+    val frameLevels: List<Double>,
+    // One decision per recorded frame. Empty for older level-gate readings.
+    val speechFrames: List<Boolean> = emptyList()
 ) {
     // Convert the retained frame count into milliseconds.
     val retainedMs: Int
@@ -145,6 +156,34 @@ object SpeechMeasurement {
     ): Boolean {
         return backgroundDbfs + SpeechSettings.noiseMarginDb <
                 targetDbfs
+    }
+
+    fun scoreSpeech(
+        levels: List<Double>,
+        speechFrames: List<Boolean>,
+        targetDbfs: Double
+    ): SpeechReading {
+        require(levels.size == speechFrames.size)
+        require(targetDbfs.isFinite())
+
+        // Select speech independently of the patient's target or the room margin.
+        val retained = levels.filterIndexed { index, level ->
+            speechFrames[index] && level.isFinite()
+        }
+
+        val usable =
+            retained.size * SpeechSettings.frameMs >=
+                    SpeechSettings.minimumRetainedMs
+
+        return SpeechReading(
+            levelDbfs = if (usable) median(retained) else null,
+            retainedFrames = retained.size,
+            totalFrames = levels.size,
+            framesMeetingTarget = retained.count { it >= targetDbfs },
+            retainedLevelSum = retained.sum(),
+            frameLevels = levels.toList(),
+            speechFrames = speechFrames.toList()
+        )
     }
 }
 

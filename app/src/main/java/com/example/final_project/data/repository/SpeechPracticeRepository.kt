@@ -234,6 +234,20 @@ class SpeechPracticeRepository(
         // Use the recording's saved settings rather than whatever defaults may be configured later.
         val inputInfo = JSONObject(session.inputInfo)
 
+        // Save VAD decisions with their attempt IDs so retained-frame counts can be inspected later.
+        // These are decisions and levels, not raw audio.
+        inputInfo.put(
+            "attempt_speech_frames",
+            JSONObject().apply {
+                session.attempts.forEach { attempt ->
+                    put(
+                        attempt.id,
+                        JSONArray(attempt.reading.speechFrames)
+                    )
+                }
+            }
+        )
+
         return JSONObject()
             .put("id", session.id)
             .put("patient_id", session.patientId)
