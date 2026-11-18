@@ -14,7 +14,7 @@ Levels are measured on the phone in **dBFS**, relative to digital full scale. Th
 - Mono PCM16 recording with `AudioRecord`, offline WebRTC voice activity detection (VAD), and the same measurement path for setup and practice.
 - Unrounded median dBFS scoring over detected speech frames, with at least 200 ms of speech required.
 - Large phrase text, text-size controls, a live speaking meter, and optional device read-aloud, including while practice is paused.
-- Optional on-device word checking using the completed recording and segmented recognition callbacks when the installed recognizer supports them.
+- Speech-level-only success and retry feedback; ASR is not run during practice.
 - Two retries per phrase, Continue, Pause/Resume, and End practice.
 - Automatic recording cancellation when the practice screen pauses or leaves the foreground.
 - Session summaries, saved attempt results, daily totals, patient history/calendar views, and a direct return to Home.
@@ -31,7 +31,7 @@ Clinician overviews, session history, phrase attempts, charts, and plan editing 
 - A provisioned Supabase project with the schema, policies, view, and RPC described in [the database setup guide](CodebaseGuide.md#database-setup).
 - A physical Android handset for microphone testing.
 
-Word checking requires Android 13/API 33 or newer, an installed on-device English model, and a service that accepts recorded PCM and the requested recognition mode. An installed model alone does not establish compatibility. Successful recorded-audio transcription still needs verification on the demo handset; unavailable or timed-out checking does not count as incorrect words. Read-aloud requires an installed offline English TTS voice.
+Practice does not require an ASR service or a downloaded speech-recognition model. Read-aloud requires an installed offline English TTS voice.
 
 ## Set up and run
 
@@ -73,7 +73,7 @@ The SQL and Edge Function must be deployed before their corresponding Android fe
 5. Use **Pause** to stop recording. **Hear phrase** remains available while paused and on the result screen; it leaves the microphone stopped. Tap **Resume** to continue a paused attempt.
 6. Retry or continue through the assigned phrases, then finish and review the summary. **Back to Home** becomes available after the save attempt finishes.
 
-A phrase counts as practiced when it has a usable reading. Retries do not count as extra phrases. The room check does not contribute to the daily goal or change the assigned target.
+A phrase counts as practiced when it has a usable reading. It succeeds when its unrounded median speech level meets or exceeds the assigned target. A missing or below-target reading allows a retry, up to the existing attempt limit. Recognized words do not affect results, and there is no clarity feedback or ASR wait. Retries do not count as extra phrases. The room check does not contribute to the daily goal or change the assigned target.
 
 The room check uses the median quiet level plus a 10 dB suitability margin; that reference must stay below the assigned target. During practice attempts, VAD selects speech frames rather than applying that margin as a volume gate. The app then measures those frames without normalization. The −30 dBFS demo target is an editable starting value: use three comfortable readings on the actual handset with consistent placement before choosing the demo target.
 
@@ -90,9 +90,9 @@ From the project root, with Java configured for the terminal:
 
 On Windows, use `gradlew.bat`. You can also build and run the test classes through Android Studio.
 
-Unit tests cover RMS, constant-offset removal, amplitude differences, the configured room-check boundary, minimum usable duration, unrounded scoring, VAD-based frame selection from supplied decisions, word matching, feedback priority, and phrase summary counts. Older level-gate scoring tests remain as reference coverage. The existing instrumented test can be run on a device with `:app:connectedDebugAndroidTest`; it currently checks the app context.
+Unit tests cover RMS, constant-offset removal, amplitude differences, the configured room-check boundary, minimum usable duration, unrounded scoring, VAD-based frame selection from supplied decisions, legacy word-matching helpers, speech-level-only outcomes, and phrase summary counts. Older level-gate scoring tests remain as reference coverage. The existing instrumented test can be run on a device with `:app:connectedDebugAndroidTest`; it currently checks the app context.
 
-Local scoring tests do not run the native VAD model or validate microphone input, recorded-audio ASR, session restoration, or live Supabase saves. Use the handset checks below for those paths.
+Local scoring tests do not run the native VAD model or validate microphone input, session restoration, or live Supabase saves. Use the handset checks below for those paths.
 
 ## Handset checks
 
@@ -103,7 +103,7 @@ Local scoring tests do not run the native VAD model or validate microphone input
 | Silence, then I'm done | The attempt has no usable reading; the saved level is NULL. |
 | Hear phrase during an active attempt | A fresh recording starts after read-aloud finishes. |
 | Hear phrase while paused or viewing a result | Narration plays while the microphone stays stopped. |
-| Word checking | A compatible provider returns text/segments and the words are checked; otherwise the level result remains usable. |
+| Speech-level-only results | At/above target succeeds immediately; missing/below-target readings allow retry. No word-check or clarity prompt appears. |
 | Close/reopen the app, then explicitly log out | A valid saved session restores on reopen; logout prevents restoration. |
 | Back to Home after finishing | The summary is removed from the active back stack and Home is shown. |
 | Pause, rotate, lock the phone, or leave the app | Recording stops and unfinished audio is discarded. |

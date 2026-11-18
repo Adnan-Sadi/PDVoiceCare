@@ -534,18 +534,6 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             val attempt = state.attempts.lastOrNull()
 
             if (!state.busy && attempt != null) {
-                ui.text(
-                    if (
-                        attempt.recognitionStatus == "checked"
-                    ) {
-                        "Words checked on this device."
-                    } else {
-                        "Word checking was unavailable. " +
-                                "Your speaking level was still measured."
-                    },
-                    size = 14f
-                )
-
                 if (
                     attempt.outcome != "target_reached" &&
                     state.attempt <

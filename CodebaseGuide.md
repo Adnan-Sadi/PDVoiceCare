@@ -84,7 +84,7 @@ final_project/
 | [SpeechMeasurement.kt](app/src/main/java/com/example/final_project/audio/SpeechMeasurement.kt) | Pure Kotlin frame/RMS calculations, room suitability checks, VAD-mask median scoring in `scoreSpeech()`, legacy level-gate scoring in `score()`, feedback outcomes, word matching, and shared `SpeechSettings`. |
 | [SpeechDetector.kt](app/src/main/java/com/example/final_project/audio/SpeechDetector.kt) | Wraps WebRTC VAD 2.0.10 for 20 ms PCM16 frames at 16/48 kHz. Each capture gets a fresh native detector that must be closed. |
 | [PcmRecorder.kt](app/src/main/java/com/example/final_project/audio/PcmRecorder.kt) | Owns `AudioRecord` and the per-capture detector, collects a level and speech flag for each complete frame, reports live levels, and releases both native resources. Keeps optional raw PCM only in memory. |
-| [OfflinePhraseRecognizer.kt](app/src/main/java/com/example/final_project/audio/OfflinePhraseRecognizer.kt) | Sends the finished PCM to an on-device recognizer, requests segmented recognition, joins returned segments, and accepts nonempty ordinary final results. Handles compatibility, a 10-second timeout, cancellation, pipe cleanup, and `PracticeASR` diagnostics. |
+| [OfflinePhraseRecognizer.kt](app/src/main/java/com/example/final_project/audio/OfflinePhraseRecognizer.kt) | Legacy helper, not called during practice. Sends finished PCM to an on-device recognizer, requests segmented recognition, joins returned segments, and accepts nonempty ordinary final results. Handles compatibility, a 10-second timeout, cancellation, pipe cleanup, and `PracticeASR` diagnostics. |
 | [SpeechPracticeRepository.kt](app/src/main/java/com/example/final_project/data/repository/SpeechPracticeRepository.kt) | Loads plans/history, builds JSON payloads, keeps pending saves, calls the save RPC, and reads daily progress. |
 | [PracticeViewModel.kt](app/src/main/java/com/example/final_project/ui/practice/PracticeViewModel.kt) | Owns the practice state machine, active capture job, room estimate, attempts, timing, and frozen final save payload. Exposes `StateFlow` to the fragment. |
 | [PracticeFragment.kt](app/src/main/java/com/example/final_project/ui/practice/PracticeFragment.kt) | Builds the practice UI, requests permission, coordinates read-aloud, renders state/meter updates, and pauses recording with the screen lifecycle. |
@@ -159,11 +159,11 @@ Logout clears the app profile immediately. The repository attempts server sign-o
 | `QUIET` | Capture two seconds and estimate the room background. |
 | `READY` | Setup passed; wait for Begin practice. |
 | `ATTEMPT` | Capture the current phrase, with optional narration first. |
-| `RESULT` | Show the measured level immediately, then optional word-check feedback. |
+| `RESULT` | Show the speech-level result immediately and enable retry/continue. |
 | `SUMMARY` | Freeze the final session and save/retry it. |
 | `ERROR` | Plan loading failed; offer retry/back. |
 
-`paused` is a separate flag, so a completed result can remain visible during a pause. Pausing during the room check returns to setup. Pausing during an unfinished phrase discards its partial audio. A completed measurement remains in the attempts list even if optional transcription is interrupted.
+`paused` is a separate flag, so a completed result can remain visible during a pause. Pausing during the room check returns to setup. Pausing during an unfinished phrase discards its partial audio. A completed measurement remains in the attempts list when practice is paused.
 
 A plan is loaded once for a run. Its target and assigned phrase list are copied into the final session and attempts, so changing a plan later does not rewrite an older result. The room check is excluded from practice attempts and daily totals.
 
@@ -175,7 +175,7 @@ A plan is loaded once for a run. Its target and assigned phrase list are copied 
 4. While paused or viewing a result, Hear phrase plays narration without restarting the microphone. A paused attempt needs an explicit Resume.
 5. Narration IDs and generation counters prevent an old callback from restarting a newer or paused attempt.
 
-`beforePrompt()` can prepare narration while paused without changing the paused flag. Hear phrase is disabled while word checking is busy. Losing the foreground is different from tapping Pause within the visible screen: `onPause` stops narration as well as capture when leaving, locking, or recreating the screen.
+`beforePrompt()` can prepare narration while paused without changing the paused flag. Losing the foreground is different from tapping Pause within the visible screen: `onPause` stops narration as well as capture when leaving, locking, or recreating the screen.
 
 The recorder stops/releases `AudioRecord` and closes its `SpeechDetector` on success, cancellation, or failure. Unfinished buffers are discarded. Permission is checked when needed rather than assumed to remain granted.
 
@@ -185,7 +185,7 @@ The ViewModel keeps state through normal configuration recreation. It does not r
 
 ### Timing and concurrency
 
-`operation` in the ViewModel identifies the currently valid capture. Cancelling increments it, so old meter/capture/transcription callbacks cannot update a later attempt. The recorder also serializes microphone access.
+`operation` in the ViewModel identifies the currently valid capture. Cancelling increments it, so old meter/capture callbacks cannot update a later attempt. The recorder also serializes microphone access.
 
 Active duration uses `SystemClock.elapsedRealtime()` and excludes pauses. UTC timestamps identify session/attempt times. `practiceDate` and `zoneId` capture the patient's local day at session start; the whole session is grouped under that day.
 
@@ -210,24 +210,19 @@ The saved `cutoffDbfs` is now a room-suitability reference, not the speech-frame
 
 The live meter shows a rolling median of VAD-selected frames over the most recent 300 ms; during the quiet-room check it includes all frames. The final result is the median of VAD-selected frames, so these values need not match. The saved `mean_voice_level_dbfs` is an arithmetic mean of retained **frame dBFS values across attempts**, not the attempt median or a linear-power average. `speaking_time_meeting_target_percent` is the percentage of retained frames at/above target.
 
-### Optional words check
+### Speech-level-only evaluation
 
-`OfflinePhraseRecognizer` uses Android 13/API 33+ on-device recognition when a compatible service and an English model are already available. The intent requests `en-US`. It sends the same finished PCM through a file-descriptor pipe after releasing the microphone, with the actual sample rate, mono channel count, and PCM16 encoding. It sends the complete recording rather than only VAD-selected samples.
+Practice success and retry feedback depend only on the unrounded median level of VAD-selected speech frames. At least 200 ms of detected speech is still required. ASR is not run during practice, raw PCM is not retained for transcription, and Retry/Continue become available as soon as level scoring finishes. Read-aloud (TTS) remains available.
 
-The request sets `EXTRA_SEGMENTED_SESSION` to `EXTRA_AUDIO_SOURCE`. For a compatible provider, closing the pipe writer signals the end of supplied audio. `onSegmentResults()` accumulates nonblank text, and `onEndOfSegmentedSession()` joins it into a transcript. A nonempty ordinary `onResults()` response is also accepted; an empty ordinary result waits for segment callbacks or timeout.
-
-The wait is bounded by 10 seconds using Kotlin `Duration`. Errors, cancellation, and timeout clean up the recognizer, pipe descriptors, and writer scope. There is no cloud fallback, second microphone recording, or automatic model download. An installed model alone does not prove support for injected PCM/segmented recognition. Earlier handset tests returned empty ordinary results; successful transcription with the updated segmented path still needs verification.
-
-The matcher allows punctuation/case differences, selected contractions, and extra words. All required words must occur, including repeated words. Word order is not checked.
-
-| Condition, in priority order | Saved outcome |
+| Condition | Saved outcome |
 | --- | --- |
 | Too little retained audio | `no_reading` |
 | Usable level below target | `below_target` |
-| Level meets target but recognized words are missing | `words_missing` |
-| Level meets target and words match or checking is unavailable | `target_reached` |
+| Usable level at or above target | `target_reached` |
 
-Unavailable/timed-out recognition leaves `wordsMatch`/transcript absent; it is not an incorrect-words result. The measured result is shown before optional recognition finishes.
+New attempts save `transcript = null`, `wordsMatch = null`, and `recognitionStatus = "not_run"`. There is no missing-words or clarity feedback. Existing ASR columns and the historical `words_missing` outcome remain supported by the database so old sessions and queued uploads stay compatible; no migration is required for this evaluation change.
+
+`OfflinePhraseRecognizer.kt` and `PhraseMatcher` remain as inactive helpers for possible future use. Their Android 13/model/provider requirements do not apply to the current practice flow.
 
 ### Settings to change after handset testing
 
@@ -242,7 +237,7 @@ The constants are together in [SpeechMeasurement.kt](app/src/main/java/com/examp
 | `rmsFloor` | 0.000001 | Avoids taking the log of zero. |
 | `maximumAttemptMs` | 30,000 ms | Automatic recording limit. |
 | `promptTailMs` | 300 ms | Delay after narration. |
-| `recognitionTimeoutMs` | 10,000 ms | Maximum wait for optional recorded-audio transcription. |
+| `recognitionTimeoutMs` | 10,000 ms | Legacy ASR helper timeout; unused during practice. |
 | `maximumAttempts` | 3 | First attempt plus two retries. |
 | `sampleRates` | 16,000 / 48,000 Hz | Capture rates supported by the current VAD wrapper. |
 | `vadMode` | `NORMAL` | WebRTC VAD aggressiveness; start here when testing soft speech. |
@@ -311,11 +306,11 @@ The RPC uses `security invoker` and relies on the caller's RLS permissions. Resu
 Local tests are physically under `app/src/test/java/com/example/final_project`:
 
 - [SpeechMeasurementTest.kt](app/src/test/java/com/example/final_project/SpeechMeasurementTest.kt): synthetic levels, DC offset, soft/strong differences, legacy cutoff scoring, duration, unrounded comparisons, and VAD-mask scoring. The room boundary is calculated from `noiseMarginDb` rather than hardcoded to an older margin. VAD tests check exclusion of non-speech frames, preservation of a soft speech level, and the 200 ms minimum using supplied decisions.
-- [PracticeSessionTest.kt](app/src/test/java/com/example/final_project/PracticeSessionTest.kt): distinct phrase counts, repeated-word matching, and feedback priority.
+- [PracticeSessionTest.kt](app/src/test/java/com/example/final_project/PracticeSessionTest.kt): distinct phrase counts, legacy contraction matching, and speech-level-only outcomes including the exact target boundary.
 
 These two files currently declare package `com.example.final_project.audio` even though their directory is the test source root package. The declaration is what determines the test class's fully qualified name. The existing instrumented test under `app/src/androidTest` checks the app context.
 
-Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` from the root, or use Android Studio. Unit tests supply VAD decisions; they do not execute the native detector or verify recorded-audio ASR, saved-session restoration, or live Supabase behavior. Build/run success alone does not establish that the unit-test task passed. Check that task's report after running the combined command.
+Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` from the root, or use Android Studio. Unit tests supply VAD decisions; they do not execute the native detector or verify saved-session restoration or live Supabase behavior. Build/run success alone does not establish that the unit-test task passed. Check that task's report after running the combined command.
 
 | Symptom | First places to check |
 | --- | --- |
@@ -325,8 +320,8 @@ Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` from the root, or use 
 | Silence/no usable reading | Microphone permission, device privacy switch, selected input, and retained duration. A `null` level is intentional when insufficient. |
 | Meter moves but final level differs | Meter includes recent raw frames; the score is the median of VAD-selected speech frames. |
 | Read-aloud unavailable | Installed offline English TTS voice and the fragment's TTS initialization. |
-| Words are unchecked | Inspect `PracticeASR`: model list, PCM writer completion, ordinary/segment callbacks, completion status, exceptions, cancellation, and timeout. An installed `en-US` model alone is insufficient. |
-| `onResults: alternatives=0` | The ordinary callback supplied no text. The updated path waits for segment results or timeout; an empty result is not a word-matching failure. |
+| Words are unchecked | Expected: practice uses speech levels only and saves recognition status `not_run`. |
+| Legacy ASR callbacks appear | The recognizer is not called by current practice. Check whether a separate diagnostic or older build is running. |
 | Loading fails after locking/leaving with error 42501 for `anon` | Inspect Auth session availability and provider settings. A publishable key in the Authorization header means no user token was attached; restore the signed-in session rather than granting anonymous access to patient records. |
 | History timestamp parse error at `+00:00` | Use the current `OffsetDateTime` path and inspect `PracticeProgress`. A valid offset timestamp does not require a SQL data rewrite. |
 | Saved-account opening fails | Check profile access, connectivity, and Auth session state; the startup restore has a 15-second timeout and a retry dialog. |
@@ -345,9 +340,9 @@ For logs, filter by these app-specific tags:
 | --- | --- |
 | `PracticeProgress` | Which read started: sessions, daily progress, plan, or parsing; exceptions include the actual failed refresh. |
 | `PracticeAudio` | Requested source, sample rate, and routed input type after capture starts. Source `6` is `VOICE_RECOGNITION`; input type `15` is a built-in microphone. These settings alone do not prove absence of device processing. |
-| `PracticeASR` | Preconditions, installed models, pipe-write status, result/segment counts, transcript character count, provider errors, timeout, and cancellation. Transcript contents are not printed by these diagnostic statements. |
+| `PracticeASR` | Legacy recognizer diagnostics only; not emitted by current practice. Preconditions, installed models, pipe-write status, result/segment counts, transcript character count, provider errors, timeout, and cancellation. Transcript contents are not printed by these diagnostic statements. |
 
-On the handset, check saved sign-in after closing/reopening, explicit logout, lock/unlock, comfortable/soft/silent recordings, non-speech sounds, read-aloud while paused, return to Home after saving, optional segment recognition, and pending-save retry after disconnecting the network.
+On the handset, check saved sign-in after closing/reopening, explicit logout, lock/unlock, comfortable/soft/silent recordings, non-speech sounds, read-aloud while paused, return to Home after saving, immediate level-based retry/continue, and pending-save retry after disconnecting the network.
 
 When changing code, keep DSP in `audio`, session transitions in the ViewModel, Android UI/TTS handling in the fragment, and database mapping in the repository. Keep raw capture and optional narration separate so prompt audio cannot affect a level result.
 

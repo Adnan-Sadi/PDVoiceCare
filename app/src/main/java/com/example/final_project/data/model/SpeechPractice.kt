@@ -61,7 +61,7 @@ data class PracticeAttempt(
     val wordsMatch: Boolean?,
     // Explains whether recognition was checked, unavailable, timed out, or not run.
     val recognitionStatus: String,
-    // Feedback category after applying level priority and optional word matching.
+    // Feedback category based only on the measured speech level.
     val outcome: String
 )
 

@@ -138,15 +138,13 @@ object SpeechMeasurement {
         )
     }
 
-    // Check missing or quiet audio before word matching so feedback uses that priority.
+    // Success depends only on having a usable speech level at or above the target.
     fun outcome(
         levelDbfs: Double?,
-        targetDbfs: Double,
-        wordsMatch: Boolean?
+        targetDbfs: Double
     ): String = when {
         levelDbfs == null -> "no_reading"
         levelDbfs < targetDbfs -> "below_target"
-        wordsMatch == false -> "words_missing"
         else -> "target_reached"
     }
 

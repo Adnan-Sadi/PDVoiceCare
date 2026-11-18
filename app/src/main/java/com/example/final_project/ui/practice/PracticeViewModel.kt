@@ -5,12 +5,9 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.final_project.MHealthApplication
-import com.example.final_project.audio.OfflinePhraseRecognizer
 import com.example.final_project.audio.PcmRecorder
-import com.example.final_project.audio.PhraseMatcher
 import com.example.final_project.audio.SpeechMeasurement
 import com.example.final_project.audio.SpeechSettings
-import com.example.final_project.audio.WordReading
 import com.example.final_project.data.model.PracticeAttempt
 import com.example.final_project.data.model.PracticePlan
 import com.example.final_project.data.model.PracticeSession
@@ -38,7 +35,7 @@ enum class PracticePhase {
     ERROR
 }
 
-// Screen values only. Temporary PCM stays in the recorder/recognizer and is never stored here.
+// Screen values only. Audio frames are processed by the recorder and never stored here.
 data class PracticeUiState(
     // Current stage, from loading the plan through setup, recording, and summary.
     val phase: PracticePhase = PracticePhase.LOADING,
@@ -48,7 +45,7 @@ data class PracticeUiState(
     val paused: Boolean = false,
     // True while the current microphone capture is running.
     val listening: Boolean = false,
-    // Optional word checking is still pending, so retry/continue must wait.
+    // Whether a pending practice operation blocks retry/continue.
     val busy: Boolean = false,
     // Current phrase position in the plan, starting at zero.
     val phraseIndex: Int = 0,
@@ -64,7 +61,7 @@ data class PracticeUiState(
     val resultLevel: Double? = null,
     // Instruction or feedback shown for the current stage.
     val message: String = "",
-    // Finished measurements from this run; optional word results update the same attempt ID.
+    // Finished speech-level measurements from this run.
     val attempts: List<PracticeAttempt> = emptyList(),
     // Patient's phrase-text size, bounded by the Smaller/Larger text controls.
     val textSizeSp: Float = 30f,
@@ -84,7 +81,6 @@ class PracticeViewModel(
         (application as MHealthApplication).speechRepository
 
     private val recorder = PcmRecorder(application)
-    private val recognizer = OfflinePhraseRecognizer(application)
 
     private val mutableState =
         MutableStateFlow(PracticeUiState())
@@ -96,7 +92,7 @@ class PracticeViewModel(
     var patientId: String = ""
         private set
 
-    // Current room-check or phrase-recording task, including its optional word check.
+    // Current room-check or phrase-recording task.
     private var captureJob: Job? = null
     // Changes whenever capture is cancelled; old callbacks must match this value before updating the UI.
     private var operation = 0
@@ -299,7 +295,7 @@ class PracticeViewModel(
         cancelCapture()
 
         val token = operation
-        // Timestamp the start of this recording, rather than the later word-check completion.
+        // Timestamp the start of this recording, rather than its completion.
         val recordedAt = Instant.now().toString()
         val phraseIndex = state.value.phraseIndex
         val number = state.value.attempt
@@ -316,6 +312,7 @@ class PracticeViewModel(
         captureJob = viewModelScope.launch {
             try {
                 val capture = recorder.capture(
+                    keepPcm = false,
                     onFrame = meterCallback(token)
                 )
 
@@ -327,12 +324,10 @@ class PracticeViewModel(
                     targetDbfs = plan.targetDbfs
                 )
 
-                val preliminaryOutcome =
-                    SpeechMeasurement.outcome(
-                        reading.levelDbfs,
-                        plan.targetDbfs,
-                        null
-                    )
+                val outcome = SpeechMeasurement.outcome(
+                    reading.levelDbfs,
+                    plan.targetDbfs
+                )
 
                 val attempt = PracticeAttempt(
                     id = UUID.randomUUID().toString(),
@@ -345,62 +340,17 @@ class PracticeViewModel(
                     transcript = null,
                     wordsMatch = null,
                     recognitionStatus = "not_run",
-                    outcome = preliminaryOutcome
-                )
-
-                // Keep a finished measurement if optional word checking is cancelled.
-                mutableState.value = state.value.copy(
-                    phase = PracticePhase.RESULT,
-                    listening = false,
-                    busy = true,
-                    liveLevel = null,
-                    resultLevel = reading.levelDbfs,
-                    attempts = state.value.attempts + attempt,
-                    message = feedback(preliminaryOutcome) +
-                            if (reading.levelDbfs != null) {
-                                "\nChecking words when available…"
-                            } else {
-                                ""
-                            }
-                )
-
-                val words = if (reading.levelDbfs == null) {
-                    WordReading(status = "not_run")
-                } else {
-                    recognizer.transcribe(capture)
-                }
-
-                if (token != operation) return@launch
-
-                val match = words.transcript?.let {
-                    PhraseMatcher.matches(
-                        plan.phrases[phraseIndex],
-                        it
-                    )
-                }
-
-                val outcome = SpeechMeasurement.outcome(
-                    reading.levelDbfs,
-                    plan.targetDbfs,
-                    match
-                )
-
-                val checkedAttempt = attempt.copy(
-                    transcript = words.transcript,
-                    wordsMatch = match,
-                    recognitionStatus = words.status,
                     outcome = outcome
                 )
 
+                // Speech-level scoring completes the attempt without waiting for ASR.
                 mutableState.value = state.value.copy(
+                    phase = PracticePhase.RESULT,
+                    listening = false,
                     busy = false,
-                    attempts = state.value.attempts.map {
-                        if (it.id == attempt.id) {
-                            checkedAttempt
-                        } else {
-                            it
-                        }
-                    },
+                    liveLevel = null,
+                    resultLevel = reading.levelDbfs,
+                    attempts = state.value.attempts + attempt,
                     message = feedback(outcome)
                 )
             } catch (exception: CancellationException) {
@@ -525,7 +475,7 @@ class PracticeViewModel(
         return true
     }
 
-    // Keep completed attempts, but cancel the unfinished recording or pending word-check work.
+    // Keep completed attempts, but cancel any unfinished recording.
     fun pause() {
         if (
             state.value.phase in listOf(
@@ -741,9 +691,6 @@ class PracticeViewModel(
 
         "below_target" ->
             "Good effort. Try speaking a little louder, if comfortable."
-
-        "words_missing" ->
-            "Good effort. Try saying the whole phrase a little more clearly."
 
         else ->
             "You reached your speaking target. Well done!"

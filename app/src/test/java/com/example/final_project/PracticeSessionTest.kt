@@ -111,43 +111,13 @@ class PracticeSessionTest {
     }
 
     @Test
-    // Quiet audio takes priority over missing words, while unavailable word checking is not a failure.
-    fun feedbackPrioritizesLevelOverWordFailure() {
-        assertEquals(
-            "below_target",
-            SpeechMeasurement.outcome(
-                -35.0,
-                -30.0,
-                false
-            )
-        )
-
-        assertEquals(
-            "words_missing",
-            SpeechMeasurement.outcome(
-                -28.0,
-                -30.0,
-                false
-            )
-        )
-
-        assertEquals(
-            "target_reached",
-            SpeechMeasurement.outcome(
-                -28.0,
-                -30.0,
-                null
-            )
-        )
-
-        assertEquals(
-            "no_reading",
-            SpeechMeasurement.outcome(
-                null,
-                -30.0,
-                false
-            )
-        )
+    // Missing audio and levels below target allow a retry; equality is success.
+    fun feedbackDependsOnlyOnSpeechLevel() {
+        assertEquals("no_reading", SpeechMeasurement.outcome(null, -30.0))
+        assertEquals("below_target", SpeechMeasurement.outcome(-35.0, -30.0))
+        assertEquals("below_target", SpeechMeasurement.outcome(-30.04, -30.0))
+        assertEquals("target_reached", SpeechMeasurement.outcome(-30.0, -30.0))
+        assertEquals("target_reached", SpeechMeasurement.outcome(-28.0, -30.0))
     }
 
     @Test
