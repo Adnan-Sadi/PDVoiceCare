@@ -7,6 +7,10 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.exception.AuthRestException
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.functions.functions
+import io.ktor.client.statement.bodyAsText
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -167,6 +171,45 @@ class SupabaseUserRepository(
         currentCoroutineContext().ensureActive()
         cachedUsers = users
         return user
+    }
+
+    // Refresh after returning to the clinician screen so patient assignments stay current.
+    suspend fun refreshAssignedPatients(): List<AppUser> = accountMutex.withLock {
+        val user = loadSignedInUser()
+        check(user.role == UserRole.CLINICIAN)
+        assignedPatients(user.id)
+    }
+
+    // Patient provisioning uses the same trusted Supabase project as existing sign-in.
+    // The matching server source is supabase/functions/create-patient/index.ts:
+    // it verifies the JWT, checks CLINICIAN, and derives the assignment server-side.
+    suspend fun createPatient(
+        name: String,
+        email: String,
+        temporaryPassword: String,
+        targetDbfs: Double,
+        requestId: String
+    ): String = accountMutex.withLock {
+        val clinicianId = checkNotNull(client.auth.currentUserOrNull()?.id)
+        check(userById(clinicianId)?.role == UserRole.CLINICIAN)
+        require(name.trim().isNotEmpty() && name.length <= 120)
+        require(email.trim().isNotEmpty())
+        require(temporaryPassword.length in 12..128)
+        require(targetDbfs.isFinite() && targetDbfs in -120.0..0.0)
+        // Only the clinician's explicit Create patient action submits these fields.
+        val response = client.functions.invoke(
+            function = "create-patient",
+            body = buildJsonObject {
+                put("name", name.trim())
+                put("email", email.trim())
+                put("temporary_password", temporaryPassword)
+                put("target_dbfs", targetDbfs)
+                put("request_id", requestId)
+            }
+        )
+        val patientId = JSONObject(response.bodyAsText()).getString("patient_id")
+        loadSignedInUser()
+        patientId
     }
 
     // Find an existing account without making another network request.

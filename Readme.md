@@ -9,8 +9,8 @@ Levels are measured on the phone in **dBFS**, relative to digital full scale. Th
 - Supabase email/password sign-in, saved-session restoration after app restarts, and patient/clinician account roles.
 - First-login password changes for accounts marked `first_login`.
 - Role-based navigation and account appearance settings: light, dark, or system theme.
-- Patient plans loaded from Supabase with five phrases and an individual speaking target.
-- A microphone check before practice: two seconds of quiet-room audio followed by a short sample phrase.
+- Clinician-editable Supabase plans with 1–20 distinct phrases, a matching daily goal, and an individual speaking target.
+- A two-second quiet-room check before practice; no sample phrase or automatic target calibration.
 - Mono PCM16 recording with `AudioRecord`, offline WebRTC voice activity detection (VAD), and the same measurement path for setup and practice.
 - Unrounded median dBFS scoring over detected speech frames, with at least 200 ms of speech required.
 - Large phrase text, text-size controls, a live speaking meter, and optional device read-aloud, including while practice is paused.
@@ -20,7 +20,7 @@ Levels are measured on the phone in **dBFS**, relative to digital full scale. Th
 - Session summaries, saved attempt results, daily totals, patient history/calendar views, and a direct return to Home.
 - Private pending-save files that can be retried after an upload fails.
 
-The clinician interface uses real account assignments, but its charts and goal/feedback forms currently use demo content. The patient's clinician-feedback notes also still come from demo fixtures.
+Clinician overviews, session history, phrase attempts, charts, and plan editing use Supabase. Both roles can see the average of the latest seven valid session means. Add patient uses the authenticated `create-patient` Edge Function and the existing first-login password-change flow. Tremor results and clinician-feedback notes remain demonstration content.
 
 ## Requirements
 
@@ -47,19 +47,35 @@ Supabase saves session tokens locally; the entered password is not saved by this
 
 Practice plans and history still load from Supabase. Finalized sessions awaiting upload are stored privately on the phone, but previously loaded history/plans do not yet have a persistent offline cache.
 
+### Enable the clinician features
+
+For an existing database, run these files in the Supabase SQL Editor, in order:
+
+1. [Dynamic clinician plans migration](supabase/migrations/202611150001_dynamic_clinician.sql).
+2. [Server-only patient provisioning migration](supabase/migrations/202611150002_patient_provisioning.sql).
+
+For a new project, first create the baseline schema from CodebaseGuide.md, then apply these migrations. Existing five-phrase plans and queued session payloads remain supported.
+
+Deploy [create-patient](supabase/functions/create-patient/index.ts) to the **same project** configured in the Android app, using the Supabase dashboard or `supabase functions deploy create-patient --project-ref YOUR_PROJECT_REF`. Keep JWT verification enabled. The handler also verifies the token with Auth and checks the clinician role. Hosted Functions normally supply `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; these are server secrets and must never be added to the Android client.
+
+Sign in as a clinician to edit an assigned patient's existing phrases and target. Plan saves detect conflicting edits. Changes apply to the next session; a day's quota stays at the count recorded by its first saved session. Session details preserve their original phrase count and target. New patients start with the existing five phrases and the target entered by their clinician.
+
+Clinician provisioning issues a confirmed login with a temporary password (12–128 characters) and requires a password change on first login; it does not independently verify email ownership. Passwords are not saved in screen state or logs. Retry an interrupted creation with the same details. Existing unrelated email accounts are never reassigned.
+
+The SQL and Edge Function must be deployed before their corresponding Android features can work. Local build/tests do not verify live database policies, account creation, or email delivery.
+
 ### Run a practice session
 
 1. Choose a quiet room and hold the phone near your mouth as you would on a speakerphone call.
 2. Start the microphone check. Stay quiet for its two-second countdown.
-3. Say “Good morning” in your usual voice and tap **I'm done**.
-4. After **Microphone ready**, tap **Begin practice**.
-5. Read each phrase, then tap **I'm done**. During an active attempt, **Hear phrase** discards the unfinished recording and starts a fresh recording after narration.
-6. Use **Pause** to stop recording. **Hear phrase** remains available while paused and on the result screen; it leaves the microphone stopped. Tap **Resume** to continue a paused attempt.
-7. Retry or continue through the five phrases, then finish and review the summary. **Back to Home** becomes available after the save attempt finishes.
+3. After **Room check complete**, tap **Begin practice**.
+4. Read each phrase, then tap **I'm done**. During an active attempt, **Hear phrase** discards the unfinished recording and starts a fresh recording after narration.
+5. Use **Pause** to stop recording. **Hear phrase** remains available while paused and on the result screen; it leaves the microphone stopped. Tap **Resume** to continue a paused attempt.
+6. Retry or continue through the assigned phrases, then finish and review the summary. **Back to Home** becomes available after the save attempt finishes.
 
-A phrase counts as practiced when it has a usable reading. Retries do not count as extra phrases. The setup phrase never contributes to the daily goal or changes the assigned target.
+A phrase counts as practiced when it has a usable reading. Retries do not count as extra phrases. The room check does not contribute to the daily goal or change the assigned target.
 
-The room check uses the median quiet level plus a 10 dB suitability margin; that reference must stay below the assigned target. During the sample and practice attempts, VAD selects speech frames rather than applying that margin as a volume gate. The app then measures those frames without normalization. The −30 dBFS demo target is an editable starting value: use three comfortable readings on the actual handset with consistent placement before choosing the demo target.
+The room check uses the median quiet level plus a 10 dB suitability margin; that reference must stay below the assigned target. During practice attempts, VAD selects speech frames rather than applying that margin as a volume gate. The app then measures those frames without normalization. The −30 dBFS demo target is an editable starting value: use three comfortable readings on the actual handset with consistent placement before choosing the demo target.
 
 If saving fails, keep the summary open and use **Retry save**. Pending files on this phone are also retried when practice is opened again for the same account. A successful cloud save is shown as **Practice saved.**
 

@@ -4,6 +4,12 @@ import android.content.Context
 import android.util.AtomicFile
 import com.example.final_project.data.model.PracticePlan
 import com.example.final_project.data.model.PracticeSession
+import com.example.final_project.data.model.PracticeTimestamps
+import com.example.final_project.data.model.SavedPracticeSession
+import com.example.final_project.data.model.SavedPracticeAttempt
+import com.example.final_project.data.model.DailyPracticeProgress
+import io.github.jan.supabase.postgrest.query.Columns
+import java.time.Instant
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
@@ -36,9 +42,7 @@ class SpeechPracticeRepository(
         // Supabase profile UUID of the patient whose plan is being loaded.
         patientId: String
     ): PracticePlan = withContext(Dispatchers.IO) {
-        check(
-            client.auth.currentUserOrNull()?.id == patientId
-        )
+        checkPatientAccess(patientId)
 
         // The plan is fetched at session setup, rather than taking the target from demo fixtures.
         val rows = JSONArray(
@@ -62,21 +66,133 @@ class SpeechPracticeRepository(
             dailyGoal = row.getInt("daily_phrase_goal"),
             phrases = List(phrases.length()) {
                 phrases.getString(it)
-            }
+            },
+            updatedAt = row.optString("updated_at").takeIf { it.isNotBlank() }
         )
 
-        check(
-            plan.phrases.size == 5 &&
-                    plan.phrases.all { it.isNotBlank() } &&
-                    plan.dailyGoal == 5 &&
-                    plan.targetDbfs.isFinite() &&
-                    plan.targetDbfs in -120.0..0.0
-        ) {
-            "The practice plan is incomplete."
-        }
+        plan.validate()
 
         plan
     }
+
+    // Keep explicit authorization in addition to the database row policies.
+    private suspend fun checkPatientAccess(patientId: String, clinicianOnly: Boolean = false) {
+        val callerId = checkNotNull(client.auth.currentUserOrNull()?.id)
+        if (callerId == patientId && !clinicianOnly) return
+        val callerRows = JSONArray(client.from("profiles").select {
+            filter { eq("id", callerId) }
+        }.data)
+        check(callerRows.length() == 1 &&
+                callerRows.getJSONObject(0).getString("role") == "CLINICIAN") {
+            "A clinician account is required."
+        }
+        val patientRows = JSONArray(client.from("profiles").select {
+            filter { eq("id", patientId) }
+        }.data)
+        check(patientRows.length() == 1 &&
+                patientRows.getJSONObject(0).getString("role") == "PATIENT" &&
+                patientRows.getJSONObject(0).optString("assigned_clinician_id") == callerId) {
+            "This patient is not assigned to you."
+        }
+    }
+
+    suspend fun savePlan(plan: PracticePlan): PracticePlan = withContext(Dispatchers.IO) {
+        plan.validate()
+        checkPatientAccess(plan.patientId, clinicianOnly = true)
+        val result = client.from("practice_plans").update({
+            set("target_dbfs", plan.targetDbfs)
+            set("daily_phrase_goal", plan.dailyGoal)
+            set("phrases", plan.phrases)
+            set("updated_at", Instant.now().toString())
+        }) {
+            select()
+            filter {
+                eq("patient_id", plan.patientId)
+                plan.updatedAt?.let { eq("updated_at", it) }
+            }
+        }
+        check(JSONArray(result.data).length() == 1) {
+            "The plan changed or could not be updated. Reload it before saving again."
+        }
+        loadPlan(plan.patientId)
+    }
+
+    suspend fun savedSessions(patientId: String): List<SavedPracticeSession> {
+        val rows = sessions(patientId)
+        return List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            val startedAt = row.getString("started_at")
+            SavedPracticeSession(
+                id = row.getString("id"),
+                patientId = row.getString("patient_id"),
+                startedAt = startedAt,
+                practiceDate = row.optString("practice_date")
+                    .takeIf { it.isNotBlank() && it != "null" } ?: startedAt.take(10),
+                zoneId = row.optString("zone_id")
+                    .takeIf { it.isNotBlank() && it != "null" } ?: "UTC",
+                durationSeconds = row.getInt("duration_seconds"),
+                practicedPhrases = row.getInt("practiced_phrases"),
+                phraseCount = row.optJSONArray("plan_phrases")?.length() ?: 5,
+                targetDbfs = nullableLevel(row, "target_dbfs"),
+                meanVoiceLevelDbfs = nullableLevel(row, "mean_voice_level_dbfs"),
+                speakingTimeMeetingTargetPercent =
+                    if (row.isNull("speaking_time_meeting_target_percent")) null
+                    else row.getInt("speaking_time_meeting_target_percent"),
+                targetsMet = if (row.isNull("targets_met")) null else row.getInt("targets_met"),
+                status = row.optString("session_status", "unknown")
+            )
+        }.sortedByDescending { PracticeTimestamps.instant(it.startedAt) }
+    }
+
+    suspend fun savedAttempts(
+        patientId: String,
+        sessionId: String
+    ): List<SavedPracticeAttempt> = withContext(Dispatchers.IO) {
+        checkPatientAccess(patientId)
+        // Filter by both IDs so a session link cannot switch the selected patient.
+        val rows = JSONArray(client.from("practice_attempts").select(
+            columns = Columns.list(
+                "id", "phrase_index", "phrase", "attempt_number", "level_dbfs",
+                "target_dbfs", "retained_ms", "outcome", "transcript", "recognition_status"
+            )
+        ) {
+            filter {
+                eq("patient_id", patientId)
+                eq("session_id", sessionId)
+            }
+        }.data)
+        List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            SavedPracticeAttempt(
+                id = row.getString("id"),
+                phraseIndex = row.getInt("phrase_index"),
+                phrase = row.getString("phrase"),
+                number = row.getInt("attempt_number"),
+                levelDbfs = nullableLevel(row, "level_dbfs"),
+                targetDbfs = row.getDouble("target_dbfs"),
+                retainedMs = row.getInt("retained_ms"),
+                outcome = row.getString("outcome"),
+                transcript = if (row.isNull("transcript")) null else row.getString("transcript"),
+                recognitionStatus = row.getString("recognition_status")
+            )
+        }.sortedWith(compareBy({ it.phraseIndex }, { it.number }))
+    }
+
+    suspend fun savedDailyProgress(patientId: String): List<DailyPracticeProgress> {
+        val rows = dailyProgress(patientId)
+        return List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            DailyPracticeProgress(
+                date = row.getString("practice_date"),
+                goal = row.getInt("target_phrase_count"),
+                practicedPhrases = row.getInt("practiced_phrases"),
+                targetsMet = row.getInt("targets_met")
+            )
+        }
+    }
+
+    private fun nullableLevel(row: JSONObject, key: String): Double? =
+        if (row.isNull(key)) null else row.getDouble(key).takeIf { it.isFinite() }
 
     suspend fun save(
         // Use the frozen session snapshot again on retry so its ID and contents stay unchanged.
@@ -146,8 +262,16 @@ class SpeechPracticeRepository(
         // Filter history by patient; server-side row policies still control who can read it.
         patientId: String
     ): JSONArray = withContext(Dispatchers.IO) {
+        checkPatientAccess(patientId)
         JSONArray(
-            client.from("practice_sessions").select {
+            client.from("practice_sessions").select(
+                columns = Columns.list(
+                    "id", "patient_id", "started_at", "practice_date", "zone_id",
+                    "duration_seconds", "practiced_phrases", "plan_phrases",
+                    "target_dbfs", "mean_voice_level_dbfs",
+                    "speaking_time_meeting_target_percent", "targets_met", "session_status"
+                )
+            ) {
                 filter {
                     eq("patient_id", patientId)
                 }
@@ -159,6 +283,7 @@ class SpeechPracticeRepository(
         // Read totals from the database view so retries and repeated sessions do not inflate daily counts.
         patientId: String
     ): JSONArray = withContext(Dispatchers.IO) {
+        checkPatientAccess(patientId)
         JSONArray(
             client.from("practice_daily_progress").select {
                 filter {

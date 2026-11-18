@@ -7,15 +7,15 @@ import android.graphics.Paint
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.example.final_project.R
-import com.example.final_project.data.demo.DemoContent
 import java.util.Locale
 
 // The same small chart draws historical voice levels and weekday phrase counts.
-// It only displays values supplied by DemoContent.
+// Its values and optional target come from the selected patient's saved data.
 internal class ClinicianChartView(
     context: Context,
     private val samples: List<Sample>,
-    private val bars: Boolean = false
+    private val bars: Boolean = false,
+    private val reference: Float? = null
 ) : View(context) {
 
     data class Sample(
@@ -35,20 +35,19 @@ internal class ClinicianChartView(
         0f
     )
 
-    private val minimum = if (bars) 0f else -40f
-    private val maximum = if (bars) 5f else -20f
+    private val values = samples.mapNotNull { it.value } + listOfNotNull(reference)
+    private val minimum = if (bars) 0f else
+        kotlin.math.floor(((values.minOrNull() ?: -40f) - 5f) / 5f) * 5f
+    private val maximum = if (bars) maxOf(1f, values.maxOrNull() ?: 1f) else
+        maxOf(minimum + 10f, kotlin.math.ceil(((values.maxOrNull() ?: -30f) + 5f) / 5f) * 5f)
 
-    private val target = if (bars) {
-        DemoContent.phraseGoal.toFloat()
-    } else {
-        DemoContent.thresholdDbfs.toFloat()
-    }
+    private val target = reference
 
     private val lineHeight: Float
         get() = labels.fontMetrics.run { bottom - top }
 
     private val plotLeft: Float
-        get() = labels.measureText(if (bars) "5" else "-40") + dp(12f)
+        get() = labels.measureText(number(minimum)) + dp(12f)
 
     private val plotTop: Float
         get() = lineHeight + dp(8f)
@@ -121,11 +120,7 @@ internal class ClinicianChartView(
                     (bottom - plotTop)
         }
 
-        val ticks = if (bars) {
-            (0..5).map { it.toFloat() }
-        } else {
-            listOf(-40f, -35f, -30f, -25f, -20f)
-        }
+        val ticks = (0..4).map { minimum + (maximum - minimum) * it / 4f }
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
@@ -157,7 +152,7 @@ internal class ClinicianChartView(
         paint.color = color(R.color.app_text_secondary)
         paint.strokeWidth = dp(2f)
         paint.pathEffect = dashed
-        canvas.drawLine(left, y(target), right, y(target), paint)
+        target?.let { canvas.drawLine(left, y(it), right, y(it), paint) }
         paint.pathEffect = null
 
         val slotWidth = (right - left) / maxOf(1, samples.size)
@@ -193,7 +188,7 @@ internal class ClinicianChartView(
                     value != null -> {
                         paint.style = Paint.Style.FILL
                         paint.color = color(
-                            if (value >= DemoContent.phraseGoal) {
+                            if (target != null && value >= target) {
                                 R.color.app_success
                             } else {
                                 R.color.app_primary

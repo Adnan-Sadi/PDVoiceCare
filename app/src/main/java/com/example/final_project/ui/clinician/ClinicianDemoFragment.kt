@@ -26,6 +26,18 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.util.Locale
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.final_project.data.model.PracticePlan
+import com.example.final_project.data.model.PracticeStatistics
+import com.example.final_project.data.model.SavedPracticeSession
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
 
 class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
 
@@ -36,14 +48,12 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         get() = (requireActivity().application as MHealthApplication)
             .userRepository
 
+    private val model by lazy {
+        ViewModelProvider(this)[ClinicianViewModel::class.java]
+    }
+
     private val drafts = mutableMapOf<String, String>()
     private val fields = linkedMapOf<String, TextInputEditText>()
-
-    private data class PracticeDay(
-        val date: String,
-        val weekday: String,
-        val record: DemoContent.SessionRecord?
-    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +72,21 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        render(view)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.state.collect { render(view) }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
+        val user = DemoSession.user ?: return
+        model.refresh(user.id, arguments?.getString("patientId"), arguments?.getString("sessionId"))
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -99,6 +123,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun render(view: View) {
+        captureDraft()
+        fields.clear()
         val screenId = requireArguments().getInt("screen")
 
         // Preserve the existing role and patient-assignment checks.
@@ -106,24 +132,31 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
 
         val user = DemoSession.user ?: return
         val content = view.findViewById<LinearLayout>(R.id.page_content)
-
+        if (content.childCount > 1) content.removeViews(1, content.childCount - 1)
         view.findViewById<TextView>(R.id.page_title).text =
             findNavController().graph.findNode(screenId)?.label
-
         val ui = DemoViews(this, content)
+        val state = model.state.value
+
+        if (state.loading) {
+            ui.text("Loading saved patient information…")
+            return
+        }
+        state.error?.let { ui.card(it) }
+        state.message?.let { ui.card(it) }
+        ui.action(if (screenId == R.id.clinician_goals) "Discard edits and reload" else "Refresh") {
+            fields.clear()
+            drafts.clear()
+            refresh()
+        }.isEnabled = !state.saving
 
         if (screenId == R.id.clinician_patients) {
-            demoLabel(ui)
             patients(ui, user)
             return
         }
-
         val patientId = arguments?.getString("patientId") ?: return
         val patient = repository.assignedPatient(user.id, patientId) ?: return
-
         ui.text(patient.name, size = 24f, heading = true)
-        ui.text(patient.email, color = R.color.app_text_secondary)
-        demoLabel(ui)
 
         when (screenId) {
             R.id.clinician_patient_overview -> overview(ui, patient)
@@ -133,415 +166,197 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
-    private fun demoLabel(ui: DemoViews) {
-        ui.text(
-            "Demo data\n" +
-                    DemoContent.dateLabel(DemoContent.today, full = true),
-            size = 14f,
-            color = R.color.app_text_secondary
-        )
-    }
-
     private fun patients(ui: DemoViews, user: AppUser) {
-        val patients = repository.assignedPatients(user.id)
-
-        if (patients.isEmpty()) {
-            ui.card(getString(R.string.no_demo_patients))
-        }
-
+        val patients = model.state.value.patients
+        if (patients.isEmpty()) ui.card("No assigned patients yet.")
         patients.forEach { patient ->
-            val latest = DemoContent.sessions(patient.id).firstOrNull()
-
-            val details = if (latest == null) {
-                "No practice recorded"
-            } else {
-                "Most recent practice: ${stamp(latest)}\n" +
-                        "${latest.practicedPhrases} of " +
-                        "${DemoContent.phraseGoal} phrases"
-            }
-
             ui.card(
-                "${patient.name} · Demo\n" +
-                        "Demo patient\n" +
-                        "$details\n" +
-                        "${DemoContent.completedWeekdays(patient.id)} of 5 " +
-                        "practice days completed this week\n\n" +
-                        "View overview →"
+                "${patient.name}\nView practice plan and saved sessions →"
             ).apply {
                 isFocusable = true
-                setOnClickListener {
-                    open(patient, R.id.clinician_patient_overview)
-                }
+                setOnClickListener { open(patient, R.id.clinician_patient_overview) }
             }
         }
-
-        // Keep the existing Add patient destination and behavior.
         ui.action(getString(R.string.nav_add_patient), primary = true) {
             host.open(R.id.clinician_add_patient)
         }
     }
 
     private fun overview(ui: DemoViews, patient: AppUser) {
-        val historical = DemoContent.history(patient.id)
-        val lastHistorical = historical.firstOrNull()
-        val latest = DemoContent.sessions(patient.id).firstOrNull()
-
+        val state = model.state.value
+        state.plan?.let { plan ->
+            ui.card(
+                "Current practice plan\n" +
+                        "${plan.dailyGoal} phrases per day\n" +
+                        "Assigned speaking target: ${level(plan.targetDbfs)}"
+            )
+        }
         ui.card(
-            "Current practice plan\n" +
-                    "Read 5 phrases per weekday\n" +
-                    "About 2 minutes per session\n" +
-                    "Voice-level target: ${DemoContent.thresholdDbfs} dBFS " +
-                    "— demo target"
+            "Recent recorded voice levels\n" +
+                    "Latest session mean: ${level(state.sessions.firstOrNull()?.meanVoiceLevelDbfs)}\n" +
+                    "Average of latest 7 valid session means: " +
+                    level(PracticeStatistics.recentSessionMean(state.sessions))
         )
-
         ui.action("Edit practice goals", primary = true) {
             open(patient, R.id.clinician_goals)
         }
-
-        ui.action("Write feedback") {
+        ui.action("Preview feedback (demo)") {
             open(patient, R.id.clinician_feedback)
         }
-
-        // Stack summaries so labels can wrap at narrow widths and large fonts.
-        ui.card(
-            "Last historical session\n" +
-                    (lastHistorical?.let {
-                        "${stamp(it)}\n" +
-                                "${it.practicedPhrases} of 5 phrases · " +
-                                DemoContent.durationLabel(it.durationSeconds)
-                    } ?: "No historical session available")
-        )
-
-        val completed = DemoContent.completedWeekdays(patient.id)
-
-        tint(
-            ui.card(
-                "Practice days completed this week\n" +
-                        "$completed of 5 planned days completed\n" +
-                        "Nov 2–6, 2026"
-            ),
-            R.color.app_success
-        )
-
-        ui.card(
-            "Speaking time meeting target\n" +
-                    "${percentage(latest)}\n" +
-                    (latest?.let { "${stamp(it)}\n" } ?: "") +
-                    "Share of speaking time at or above the assigned " +
-                    "recorded-level target."
-        )
-
         voiceHistory(ui, patient.id)
         practiceWeek(ui, patient.id)
-
         ui.text("Motion / tremor summary", size = 20f, heading = true)
-        motion(ui, latest)
-
-        ui.text("Recent sessions", size = 20f, heading = true)
-
-        // Including today's run still leaves room for three historical sessions.
-        val recent = DemoContent.sessions(patient.id).take(4)
-
-        if (recent.isEmpty()) {
-            ui.card("No sessions available")
-        }
-
-        recent.forEach { record ->
-            sessionRow(ui, patient, record)
-        }
-
-        ui.text("Last Provided feedback", size = 20f, heading = true)
-
-        val note = DemoContent.feedback(patient.id).firstOrNull()
-
-        if (note == null) {
-            ui.card("No clinician feedback available")
-        } else {
-            val author = repository.userById(note.authorId)?.name
-                ?: "Demo clinician"
-
-            ui.card(
-                "$author\n" +
-                        "${DemoContent.dateLabel(note.date)}, " +
-                        DemoContent.timeLabel(
-                            note.date,
-                            note.hour,
-                            note.minute
-                        ) +
-                        "\n${note.message}",
-                note = true
-            )
-        }
+        motion(ui, null)
+        ui.text("Session history", size = 20f, heading = true)
+        if (state.sessions.isEmpty()) ui.card("No saved sessions yet.")
+        state.sessions.forEach { sessionRow(ui, patient, it) }
     }
 
     private fun voiceHistory(ui: DemoViews, patientId: String) {
-        val history = DemoContent.history(patientId).sortedBy { it.date }
-
-        ui.text(
-            "Recorded voice level across historical sessions",
-            size = 20f,
-            heading = true
-        )
-
-        if (history.isEmpty()) {
-            ui.card("No historical voice results available")
-            return
-        }
-
-        if (history.size == 1) {
-            ui.text("One historical session available")
-        }
-
+        val state = model.state.value
+        val history = state.sessions.take(14).reversed()
+        ui.text("Recent session means", size = 20f, heading = true)
+        if (history.isEmpty()) return
         chart(
-            ui = ui,
-            samples = history.map {
-                ClinicianChartView.Sample(
-                    label = chartDate(it.date),
-                    value = it.meanVoiceLevelDbfs?.toFloat()
-                )
+            ui,
+            history.map {
+                ClinicianChartView.Sample(chartDate(it.practiceDate), it.meanVoiceLevelDbfs?.toFloat())
             },
-            bars = false
+            bars = false,
+            reference = state.plan?.targetDbfs?.toFloat()
         )
-
-        ui.card(
-            "Numerical summary\n" +
-                    history.joinToString("\n") {
-                        "${DemoContent.dateLabel(it.date)}: ${voiceLevel(it)}"
-                    }
-        )
+        ui.text("Reference line: current assigned target. Each session retains its original target.")
     }
 
     private fun practiceWeek(ui: DemoViews, patientId: String) {
-        ui.text("Daily practice completion", size = 20f, heading = true)
-
-        val weekdays = listOf("Mon", "Tue", "Wed", "Thu", "Fri")
-        val sessions = DemoContent.sessions(patientId)
-
-        val days = weekdays.mapIndexed { index, weekday ->
-            val date = "2026-11-0${index + 2}"
-
-            PracticeDay(
-                date = date,
-                weekday = weekday,
-                record = sessions.firstOrNull { it.date == date }
+        ui.text("Daily practice — last 7 days", size = 20f, heading = true)
+        val today = LocalDate.now()
+        val daily = model.state.value.daily.associateBy { it.date }
+        (6 downTo 0).forEach { offset ->
+            val date = today.minusDays(offset.toLong()).toString()
+            val day = daily[date]
+            ui.text(
+                DemoContent.dateLabel(date) + ": " +
+                        if (day == null) "No saved practice"
+                        else "${day.practicedPhrases}/${day.goal} phrases · ${day.targetsMet} reached target"
             )
         }
-
-        val samples = days.map { day ->
-            val upcoming = day.date > DemoContent.today
-
-            val count = when {
-                upcoming -> null
-                day.record != null -> day.record.practicedPhrases.toFloat()
-                day.date == DemoContent.today -> 0f
-                else -> null
-            }
-
-            ClinicianChartView.Sample(
-                label = "${day.weekday}\n${day.date.takeLast(1)}",
-                value = count,
-                upcoming = upcoming
-            )
-        }
-
-        chart(ui, samples, bars = true)
-
-        ui.text(
-            "Outlined bars: Upcoming · —: No record\n" +
-                    "Green bars: Goal completed",
-            size = 16f,
-            color = R.color.app_text_secondary
-        )
-
-        ui.card(
-            "Week of Nov 2–6, 2026\n" +
-                    days.joinToString("\n") { day ->
-                        val result = when {
-                            day.date > DemoContent.today -> "Upcoming"
-
-                            day.record != null ->
-                                "${day.record.practicedPhrases}/5 · " +
-                                        DemoContent.status(day.record)
-
-                            day.date == DemoContent.today ->
-                                "0/5 · Not started"
-
-                            else -> "No record"
-                        }
-
-                        "${day.weekday}, " +
-                                "${DemoContent.dateLabel(day.date)}: $result"
-                    }
-        )
     }
 
     private fun sessionDetails(ui: DemoViews, patient: AppUser) {
-        val record = DemoContent.session(
-            patient.id,
-            arguments?.getString("sessionId")
-        )
-
+        val state = model.state.value
+        val sessionId = arguments?.getString("sessionId")
+        val record = if (sessionId == null) state.sessions.firstOrNull()
+            else state.sessions.firstOrNull { it.id == sessionId }
         if (record == null) {
             // An invalid ID must not silently open some other session.
             ui.card("Session unavailable\nNo matching session for this patient.")
-
-            ui.action("Back") {
-                findNavController().navigateUp()
-            }
             return
         }
-
         ui.text(stamp(record), size = 20f, heading = true)
-
         ui.card(
             "Session summary\n" +
-                    "${DemoContent.recordDetails(record)}\n\n" +
-                    "Mean recorded voice level: ${voiceLevel(record)}\n" +
-                    "Speaking time meeting target: ${percentage(record)}\n" +
-                    "Assigned demo target: " +
-                    "${DemoContent.thresholdDbfs} dBFS"
+                    "${record.practicedPhrases}/${record.phraseCount} phrases practiced\n" +
+                    "${record.targetsMet ?: "—"} phrases reached target\n" +
+                    "Duration: ${DemoContent.durationLabel(record.durationSeconds)}\n" +
+                    "Status: ${record.status.replace('_', ' ')}\n" +
+                    "Mean recorded voice level: ${level(record.meanVoiceLevelDbfs)}\n" +
+                    "Assigned target for this session: ${level(record.targetDbfs)}\n" +
+                    "Speaking time meeting target: " +
+                    (record.speakingTimeMeetingTargetPercent?.let { "$it%" } ?: "No reading")
         )
-
-        ui.text(
-            "Share of speaking time at or above the assigned " +
-                    "recorded-level target."
-        )
-
-        ui.text("Available voice result", size = 20f, heading = true)
-
-        if (record.meanVoiceLevelDbfs == null) {
-            ui.card(unavailable(record))
-        } else {
-            chart(
-                ui,
-                listOf(
-                    ClinicianChartView.Sample(
-                        chartDate(record.date),
-                        record.meanVoiceLevelDbfs.toFloat()
-                    )
-                ),
-                bars = false
-            )
-
+        ui.text("Phrase attempts", size = 20f, heading = true)
+        if (state.attempts.isEmpty()) ui.card("No finished attempts saved.")
+        state.attempts.forEach { attempt ->
             ui.card(
-                "Session mean\n" +
-                        "${stamp(record)}: ${voiceLevel(record)}"
+                "Phrase ${attempt.phraseIndex} · Attempt ${attempt.number}\n" +
+                        "${attempt.phrase}\n" +
+                        "Recorded level: ${level(attempt.levelDbfs)}\n" +
+                        "Target: ${level(attempt.targetDbfs)}\n" +
+                        "Detected speech: ${attempt.retainedMs} ms\n" +
+                        "Result: ${attempt.outcome.replace('_', ' ')}\n" +
+                        "Word check: ${attempt.recognitionStatus.replace('_', ' ')}" +
+                        (attempt.transcript?.let { "\nRecognized: $it" } ?: "")
             )
         }
-
         ui.text("Motion / tremor result", size = 20f, heading = true)
-        motion(ui, record)
-
-        ui.action("Write feedback", primary = true) {
-            open(patient, R.id.clinician_feedback)
-        }
+        motion(ui, null)
     }
 
-    private fun motion(
-        ui: DemoViews,
-        record: DemoContent.SessionRecord?
-    ) {
-        val result = record?.motion
-        val date = record?.let { stamp(it) } ?: "No recorded session"
-
-        if (result == null) {
-            val message = if (record?.date == DemoContent.today) {
-                "Not available for this demo run"
-            } else {
-                "Motion result not provided\nNot available"
-            }
-
-            ui.card("$date\n$message")
-            return
-        }
-
-        val flag = if (result.possiblePattern) {
-            "Possible tremor pattern"
-        } else {
-            "No tremor pattern flagged"
-        }
-
-        val frequency = result.dominantFrequencyHz?.let {
-            "\nDominant motion frequency: " +
-                    String.format(Locale.US, "%.1f Hz", it)
-        }.orEmpty()
-
-        val card = ui.card(
-            "$date\n" +
-                    "$flag$frequency\n" +
-                    "${result.holdingContext}\n"
+    private fun motion(ui: DemoViews, record: DemoContent.SessionRecord?) {
+        ui.card(
+            "Demonstration only\nTremor analysis is not connected to recorded sessions yet."
         )
-
-        if (result.possiblePattern) {
-            tint(
-                card,
-                R.color.app_attention,
-                R.color.app_attention_container
-            )
-        } else {
-            tint(card, R.color.app_primary)
-        }
     }
 
-    private fun sessionRow(
-        ui: DemoViews,
-        patient: AppUser,
-        record: DemoContent.SessionRecord
-    ) {
+    private fun sessionRow(ui: DemoViews, patient: AppUser, record: SavedPracticeSession) {
         ui.card(
             "${stamp(record)}\n" +
-                    "${record.practicedPhrases} of 5 phrases · " +
+                    "${record.practicedPhrases}/${record.phraseCount} phrases · " +
                     "${DemoContent.durationLabel(record.durationSeconds)}\n" +
-                    "${DemoContent.status(record)}\n\n" +
-                    "View session →"
+                    "Mean level: ${level(record.meanVoiceLevelDbfs)}\n\nView session →"
         ).apply {
             isFocusable = true
             setOnClickListener {
-                open(patient, R.id.clinician_session, record)
+                host.open(
+                    R.id.clinician_session,
+                    bundleOf("patientId" to patient.id, "sessionId" to record.id)
+                )
             }
         }
     }
 
     private fun goals(ui: DemoViews) {
-        ui.text("Practice goal preview", size = 20f, heading = true)
-
-        field(
-            ui,
-            "goal",
-            "Goal description",
-            "Read 5 phrases per weekday",
-            multiline = true
+        val state = model.state.value
+        val plan = state.plan ?: return
+        val count = drafts["count"]?.toIntOrNull()?.coerceIn(1, PracticePlan.maximumPhrases)
+            ?: plan.phrases.size
+        ui.text("Assigned practice plan", size = 20f, heading = true)
+        ui.card(
+            "Average of latest 7 valid session means\n" +
+                    level(PracticeStatistics.recentSessionMean(state.sessions))
         )
-        field(ui, "count", "Phrases per session", "5")
-        field(ui, "days", "Practice days", "Monday–Friday")
-        field(ui, "length", "Approximate session length", "2 minutes")
-        field(
-            ui,
-            "target",
-            "Recorded voice-level target (dBFS) — demo value",
-            DemoContent.thresholdDbfs.toString()
-        )
+        field(ui, "target", "Assigned speaking target (dBFS)", plan.targetDbfs.toString())
+        fields.getValue("target").inputType = InputType.TYPE_CLASS_NUMBER or
+                InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        ui.text("$count phrases per session and daily goal")
+        repeat(count) { index ->
+            field(
+                ui, "phrase_$index", "Phrase ${index + 1}",
+                plan.phrases.getOrNull(index).orEmpty(), multiline = true
+            )
+        }
+        ui.action("Add phrase") {
+            captureDraft()
+            drafts["count"] = (count + 1).toString()
+            render(requireView())
+        }.isEnabled = !state.saving && count < PracticePlan.maximumPhrases
+        ui.action("Remove last phrase") {
+            captureDraft()
+            drafts["count"] = (count - 1).toString()
+            render(requireView())
+        }.isEnabled = !state.saving && count > 1
 
-        ui.action("Preview changes", primary = true) {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Practice goal preview")
-                .setMessage(
-                    "Goal: ${entered("goal")}\n\n" +
-                            "Phrases per session: ${entered("count")}\n\n" +
-                            "Practice days: ${entered("days")}\n\n" +
-                            "Approximate session length: " +
-                            "${entered("length")}\n\n" +
-                            "Recorded voice-level target: " +
-                            "${entered("target")} dBFS — demo value\n\n" +
-                            "Demo preview only — no care plan has been changed"
+        ui.text("Changes apply to the next session. A daily goal already started keeps its original count.")
+        ui.action(if (state.saving) "Saving…" else "Save practice plan", primary = true) {
+            captureDraft()
+            val target = entered("target").toDoubleOrNull()
+            if (target == null || !target.isFinite()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setMessage("Enter a numeric speaking target in dBFS.")
+                    .setPositiveButton("OK", null).show()
+            } else {
+                model.savePlan(
+                    plan.copy(
+                        targetDbfs = target,
+                        dailyGoal = count,
+                        phrases = List(count) { entered("phrase_$it").trim() }
+                    )
                 )
-                .setNegativeButton("Back to editing", null)
-                .show()
-        }
-
-        ui.action("Cancel") {
-            findNavController().navigateUp()
-        }
+            }
+        }.isEnabled = !state.saving
+        fields.values.forEach { it.isEnabled = !state.saving }
+        ui.action("Back") { findNavController().navigateUp() }
     }
 
     private fun feedback(ui: DemoViews, patient: AppUser) {
@@ -633,58 +448,24 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
     private fun chart(
         ui: DemoViews,
         samples: List<ClinicianChartView.Sample>,
-        bars: Boolean
+        bars: Boolean,
+        reference: Float? = null
     ) {
-        ui.text(
-            "Simulated measurements",
-            size = 14f,
-            color = R.color.app_text_secondary
-        )
-
-        ui.text(
-            if (bars) {
-                "Phrases practiced"
-            } else {
-                "Recorded voice level (dBFS)"
-            }
-        )
-
-        ui.text(
-            if (bars) {
-                "Dashed reference line: Target 5 phrases"
-            } else {
-                "Dashed reference line: Demo target: " +
-                        "${DemoContent.thresholdDbfs} dBFS"
-            },
-            size = 16f,
-            color = R.color.app_text_secondary
-        )
-
+        ui.text(if (bars) "Phrases practiced" else "Recorded voice level (dBFS)")
         // Wider charts remain readable at large system font sizes.
         val scroll = HorizontalScrollView(requireContext()).apply {
             isFillViewport = true
             isHorizontalScrollBarEnabled = true
-
             addView(
-                ClinicianChartView(requireContext(), samples, bars),
+                ClinicianChartView(requireContext(), samples, bars, reference),
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
         }
-
         ui.put(scroll)
-
-        ui.text(
-            if (bars) {
-                "Practice day · Nov 2–6, 2026"
-            } else {
-                "Session date"
-            },
-            size = 16f,
-            color = R.color.app_text_secondary
-        )
+        ui.text("Session date", size = 16f, color = R.color.app_text_secondary)
     }
 
     private fun open(
@@ -701,36 +482,20 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         host.open(destination, args)
     }
 
-    private fun stamp(record: DemoContent.SessionRecord): String {
-        return "${DemoContent.dateLabel(record.date)}, " +
-                DemoContent.timeLabel(record.date, record.hour, record.minute)
+    private fun stamp(record: SavedPracticeSession): String {
+        val date = OffsetDateTime.parse(record.startedAt)
+            .atZoneSameInstant(ZoneId.of(record.zoneId))
+        return "${DemoContent.dateLabel(record.practiceDate)}, " +
+                date.toLocalTime().withSecond(0).withNano(0).toString()
     }
+
+    private fun level(value: Double?): String =
+        value?.let { String.format(Locale.US, "%.1f dBFS", it) } ?: "No reading"
 
     private fun chartDate(date: String): String {
         return DemoContent.dateLabel(date)
             .substringBefore(",")
             .replace(" ", "\n")
-    }
-
-    private fun unavailable(record: DemoContent.SessionRecord?): String {
-        return if (record?.date == DemoContent.today) {
-            "Not available for this demo run"
-        } else {
-            "Not available"
-        }
-    }
-
-    private fun voiceLevel(record: DemoContent.SessionRecord?): String {
-        return record?.meanVoiceLevelDbfs?.let {
-            String.format(Locale.US, "%.1f", it)
-                .removeSuffix(".0") + " dBFS"
-        } ?: unavailable(record)
-    }
-
-    private fun percentage(record: DemoContent.SessionRecord?): String {
-        return record?.speakingTimeMeetingTargetPercent?.let {
-            "$it%"
-        } ?: unavailable(record)
     }
 
     private fun tint(

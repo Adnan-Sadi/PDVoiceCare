@@ -72,10 +72,11 @@ internal class DemoViews(
 
     fun progress(
         value: Int,
-        parent: LinearLayout = content
+        parent: LinearLayout = content,
+        goal: Int = DemoContent.phraseGoal
     ): LinearProgressIndicator {
         return LinearProgressIndicator(context).apply {
-            max = DemoContent.phraseGoal
+            max = goal
             isIndeterminate = false
             trackThickness = dp(8)
             trackCornerRadius = dp(4)
@@ -88,7 +89,7 @@ internal class DemoViews(
             )
             setProgressCompat(value, false)
             contentDescription =
-                "$value of ${DemoContent.phraseGoal} phrases completed"
+                "$value of $goal phrases completed"
             put(this, parent, top = 8)
         }
     }
@@ -96,7 +97,8 @@ internal class DemoViews(
     fun card(
         value: String,
         note: Boolean = false,
-        completed: Int? = null
+        completed: Int? = null,
+        goal: Int = DemoContent.phraseGoal
     ): MaterialCardView {
         val card = fragment.layoutInflater.inflate(
             R.layout.view_page_card,
@@ -145,7 +147,7 @@ internal class DemoViews(
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
-            progress(completed, body)
+            progress(completed, body, goal)
 
             card.addView(
                 body,

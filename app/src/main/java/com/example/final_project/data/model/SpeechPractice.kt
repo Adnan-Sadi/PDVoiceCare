@@ -8,11 +8,36 @@ data class PracticePlan(
     val patientId: String,
     // Assigned speaking target; calibration does not change it.
     val targetDbfs: Double,
-    // Number of different phrases needed for the daily goal; currently five.
+    // Number of different phrases needed for the daily goal.
     val dailyGoal: Int,
     // Ordered phrases from the patient's plan.
-    val phrases: List<String>
-)
+    val phrases: List<String>,
+    // Used to detect another clinician saving changes while this editor was open.
+    val updatedAt: String? = null
+) {
+    fun validate() {
+        require(phrases.size in 1..maximumPhrases) {
+            "Choose between 1 and $maximumPhrases phrases."
+        }
+        require(dailyGoal == phrases.size) {
+            "The daily goal must match the phrase count."
+        }
+        require(phrases.all { it.isNotBlank() && it.length <= maximumPhraseLength }) {
+            "Each phrase must contain 1–$maximumPhraseLength characters."
+        }
+        require(phrases.map { it.trim().lowercase(java.util.Locale.ROOT) }.distinct().size == phrases.size) {
+            "Use different text for each phrase."
+        }
+        require(targetDbfs.isFinite() && targetDbfs in -120.0..0.0) {
+            "Enter a target between -120 and 0 dBFS."
+        }
+    }
+
+    companion object {
+        const val maximumPhrases = 20
+        const val maximumPhraseLength = 500
+    }
+}
 
 // One finished microphone measurement, with word-check results added when available.
 data class PracticeAttempt(
@@ -64,13 +89,13 @@ data class PracticeSession(
     val phrases: List<String>,
     // Median level of the quiet setup frames.
     val backgroundDbfs: Double,
-    // Background plus margin; this is the retention cutoff, not the speaking target.
+    // Background plus margin; used only for room suitability.
     val cutoffDbfs: Double,
     // JSON describing the phone, recording format, and measurement settings.
     val inputInfo: String,
     // Finished attempts only; cancelled partial recordings are not included.
     val attempts: List<PracticeAttempt>,
-    // True when the user reaches the end of the five-phrase flow.
+    // True when the user reaches the end of the assigned phrase list.
     // The daily goal still depends on how many phrases have usable readings.
     val completed: Boolean
 ) {

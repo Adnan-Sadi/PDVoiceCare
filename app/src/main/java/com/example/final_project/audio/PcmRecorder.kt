@@ -74,8 +74,8 @@ class PcmRecorder(private val context: Context) {
         maximumMs: Int = SpeechSettings.maximumAttemptMs,
         // Setup needs levels only; practice also keeps temporary PCM for recognition.
         keepPcm: Boolean = true,
-        // Receives the frame level and captured milliseconds from the IO recording loop.
-        onFrame: suspend (Double, Int) -> Unit
+        // Receives the frame level, speech decision, and captured milliseconds.
+        onFrame: suspend (Double, Boolean, Int) -> Unit
     ): PcmCapture = withContext(Dispatchers.IO) {
         captureMutex.withLock {
             currentCoroutineContext().ensureActive()
@@ -183,9 +183,8 @@ class PcmRecorder(private val context: Context) {
                         levels.add(level)
 
                         // Keep the decision alongside the level, while leaving the PCM untouched.
-                        speechFrames.add(
-                            detector.isSpeech(frame)
-                        )
+                        val isSpeech = detector.isSpeech(frame)
+                        speechFrames.add(isSpeech)
 
                         if (keepPcm) {
                             frame.forEach { sample ->
@@ -198,6 +197,7 @@ class PcmRecorder(private val context: Context) {
 
                         onFrame(
                             level,
+                            isSpeech,
                             levels.size * SpeechSettings.frameMs
                         )
 

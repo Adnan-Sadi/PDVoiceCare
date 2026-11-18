@@ -2,6 +2,18 @@
 
 This guide describes the current Android code and its Supabase contract. Start with [Readme.md](Readme.md) for installation and a quick walkthrough. The app uses Kotlin, Android Views, XML resources, and a single `:app` module.
 
+## Dynamic clinician integration
+
+Apply `supabase/migrations/202611150001_dynamic_clinician.sql` and then `202611150002_patient_provisioning.sql` to an existing database. The SQL later in this guide is the **baseline for a new database**; apply these migrations afterward rather than rerunning baseline creation against an existing project. Deployment steps are in Readme.md.
+
+Clinician overview/history, session details, and goal editing now read Supabase data. `ClinicianViewModel` retains loads and plan saves across rotation. Plans contain 1–20 distinct phrases (at most 500 characters each), with a matching daily quota and clinician-assigned target. Optimistic concurrency uses `practice_plans.updated_at`. Existing session targets and `plan_phrases` provide historical snapshots. A day's quota is established by its first saved session and does not change when its current plan is edited.
+
+`PracticeHistory.kt` contains saved session/attempt/daily-progress models and the equal-weight average of the latest seven valid session means. The patient dashboard shows the same statistic. Missing readings remain missing.
+
+`AddPatientFragment` and `AddPatientViewModel` call the same project's `create-patient` Edge Function. The function verifies the Auth token, requires a clinician profile, and derives patient assignment from that verified account. Server-only provisioning helpers create profile/plan/request records transactionally and allow safe retries after an uncertain Auth response. Temporary passwords are not persisted by the screen. Keep both platform JWT verification and handler authorization enabled.
+
+Tremor summaries and feedback previews remain labelled demonstration content.
+
 ## Project map
 
 Production code is under `app/src/main/java/com/example/final_project`. Packages group files by responsibility; the patient practice screen has its own package because it coordinates recording, speech services, and session state.
@@ -82,7 +94,7 @@ final_project/
 
 | File | Current use |
 | --- | --- |
-| [ClinicianDemoFragment.kt](app/src/main/java/com/example/final_project/ui/clinician/ClinicianDemoFragment.kt) | Uses real profile assignments for patient access; its chart data, goal form, and feedback form still use demo/local content. |
+| [ClinicianDemoFragment.kt](app/src/main/java/com/example/final_project/ui/clinician/ClinicianDemoFragment.kt) | Uses real assignments, session history, attempts, charts, and saved practice plans. Feedback remains a demo preview. |
 | [ClinicianChartView.kt](app/src/main/java/com/example/final_project/ui/clinician/ClinicianChartView.kt) | Draws the clinician charts with Canvas. |
 | [DemoViews.kt](app/src/main/java/com/example/final_project/ui/common/DemoViews.kt) | Shared programmatic UI helpers. The scripted demo voice meter in this file is separate from the real practice meter. |
 | [ScreenFragment.kt](app/src/main/java/com/example/final_project/ui/common/ScreenFragment.kt) | Shared account/settings pages and placeholder screens. |
@@ -145,16 +157,15 @@ Logout clears the app profile immediately. The repository attempts server sign-o
 | `LOADING` | Retry this account's pending saves and load its plan. |
 | `SETUP` | Explain phone placement and request/check recording permission. |
 | `QUIET` | Capture two seconds and estimate the room background. |
-| `CHECK` | Capture “Good morning” and require a usable reading. |
 | `READY` | Setup passed; wait for Begin practice. |
 | `ATTEMPT` | Capture the current phrase, with optional narration first. |
 | `RESULT` | Show the measured level immediately, then optional word-check feedback. |
 | `SUMMARY` | Freeze the final session and save/retry it. |
 | `ERROR` | Plan loading failed; offer retry/back. |
 
-`paused` is a separate flag, so a completed result can remain visible during a pause. Pausing during the room/sample check returns to setup. Pausing during an unfinished phrase discards its partial audio. A completed measurement remains in the attempts list even if optional transcription is interrupted.
+`paused` is a separate flag, so a completed result can remain visible during a pause. Pausing during the room check returns to setup. Pausing during an unfinished phrase discards its partial audio. A completed measurement remains in the attempts list even if optional transcription is interrupted.
 
-A plan is loaded once for a run. Its target and five phrases are copied into the final session and attempts, so changing a plan later does not rewrite an older result. The “Good morning” setup recording is excluded from all practice attempts and daily totals.
+A plan is loaded once for a run. Its target and assigned phrase list are copied into the final session and attempts, so changing a plan later does not rewrite an older result. The room check is excluded from practice attempts and daily totals.
 
 ### Read-aloud and microphone ownership
 
@@ -188,16 +199,16 @@ The active practice flow uses offline WebRTC VAD to choose speech frames. The ro
 4. For every frame, divide samples by 32,768, subtract the frame mean, calculate RMS, and convert using `20 * log10(max(RMS, 0.000001))`. Digital silence reaches the numerical floor of −120 dBFS.
 5. Feed the same original PCM frame to `SpeechDetector` and store its boolean decision alongside the dBFS level. The detector does not normalize or rewrite measured samples. A new detector is created for each capture, including the quiet-room recording.
 6. During the two-second room recording, take the median of all quiet-frame levels. If `background + noiseMarginDb >= assigned target`, repeat setup in a quieter room. The current room margin is 10 dB.
-7. During the setup sample and each practice attempt, `scoreSpeech()` retains finite levels whose corresponding VAD flags are true. It requires at least 200 ms of detected speech, then reports their median; otherwise the level is `null`.
+7. During each practice attempt, `scoreSpeech()` retains finite levels whose corresponding VAD flags are true. It requires at least 200 ms of detected speech, then reports their median; otherwise the level is `null`.
 8. Compare that unrounded median with the saved target. Display rounding does not affect outcomes.
 
-A soft setup phrase can pass without meeting the assigned target if the detector finds at least 200 ms of speech. Setup never changes the target or counts toward practice. Detector behavior for soft voices and background sounds still needs handset validation; a VAD decision is not a guarantee that a frame contains the intended speaker.
+The room check proceeds directly to READY when it passes. It never changes the target or counts toward practice. Detector behavior for soft voices and background sounds still needs handset validation; a VAD decision is not a guarantee that a frame contains the intended speaker.
 
-`SpeechMeasurement.score()` remains as the older level-gate implementation for reference/tests. The running ViewModel uses `scoreSpeech()` for both sample and practice scoring. Keep these paths distinct when debugging.
+`SpeechMeasurement.score()` remains as the older level-gate implementation for reference/tests. The running ViewModel uses `scoreSpeech()` for practice scoring. Keep these paths distinct when debugging.
 
 The saved `cutoffDbfs` is now a room-suitability reference, not the speech-frame retention cutoff. `input_info.speech_level_gate_used = false` and `cutoff_role = room_suitability_only` make that distinction explicit. Historical recordings may have used the older gate; inspect each session's saved detector/scoring identifiers.
 
-The live meter shows recent frame levels, including non-speech frames. The final result is the median of VAD-selected frames, so these values need not match. The saved `mean_voice_level_dbfs` is an arithmetic mean of retained **frame dBFS values across attempts**, not the attempt median or a linear-power average. `speaking_time_meeting_target_percent` is the percentage of retained frames at/above target.
+The live meter shows a rolling median of VAD-selected frames over the most recent 300 ms; during the quiet-room check it includes all frames. The final result is the median of VAD-selected frames, so these values need not match. The saved `mean_voice_level_dbfs` is an arithmetic mean of retained **frame dBFS values across attempts**, not the attempt median or a linear-power average. `speaking_time_meeting_target_percent` is the percentage of retained frames at/above target.
 
 ### Optional words check
 
@@ -241,13 +252,13 @@ The constants are together in [SpeechMeasurement.kt](app/src/main/java/com/examp
 
 Changing the room margin affects the room check rather than the speech-frame median. Changing VAD mode can change which frames count, so repeat the comfortable/soft/silence handset checks and inspect the saved frame decisions after tuning. Keep the 20 ms frame size coordinated with `SpeechDetector`'s fixed sample counts if changing it.
 
-For the demo patient's actual target, edit `practice_plans.target_dbfs`. The SQL defaults and Kotlin reference phrases are separate copies; a loaded plan is authoritative. The current UI and schema expect exactly five phrases and at most three attempts each. Changing these counts requires coordinated changes beyond one constant.
+Set the patient's target and phrase list in the clinician's Edit practice goals screen. The SQL defaults and Kotlin reference phrases are separate copies; a loaded plan is authoritative. After applying the dynamic clinician migration, plans support 1–20 distinct phrases and at most three attempts per phrase.
 
 ## Results, persistence, and daily totals
 
 A session counts each phrase index once when any attempt has a usable reading. A target is counted once when any attempt reaches its saved level target. A words warning can coexist with a reached level target; the numerical target count uses level only.
 
-`completed` means the patient finished the five-phrase flow, even if some attempts were soft or unusable. `ended_early` means they used End practice before finishing the flow.
+`completed` means the patient finished the assigned phrase list, even if some attempts were soft or unusable. `ended_early` means they used End practice before finishing the flow.
 
 The daily view counts distinct phrase **text** across saved sessions for the stored local date and caps totals at the daily goal. Retrying the same phrase does not increase the daily count. Editing phrase text during the day can change which texts are considered distinct.
 
@@ -257,7 +268,7 @@ The daily view counts distinct phrase **text** across saved sessions for the sto
 | --- | --- |
 | `auth.users` | Email/password identities managed by Supabase Auth. |
 | `profiles` | Account name, role, assigned clinician, and onboarding flag. UUID matches Auth. |
-| `practice_plans` | One plan per patient: target, daily goal, and five phrase texts. |
+| `practice_plans` | One plan per patient: target, daily goal, and 1–20 phrase texts after the dynamic clinician migration. |
 | `practice_daily_goals` | Patient/day snapshot of the goal and time zone. |
 | `practice_sessions` | Session UUID, times, active duration, target/background/cutoff/input snapshot, status, and aggregates. |
 | `practice_attempts` | Every finalized attempt: phrase/index/number/time, reading or NULL, target, frame data, optional transcript, and outcome. |

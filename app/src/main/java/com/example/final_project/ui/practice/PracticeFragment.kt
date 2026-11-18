@@ -214,9 +214,8 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
 
                 PracticePhase.SETUP,
                 PracticePhase.QUIET,
-                PracticePhase.CHECK,
                 PracticePhase.READY ->
-                    "Microphone check"
+                    "Room check"
 
                 PracticePhase.SUMMARY ->
                     state.message
@@ -225,7 +224,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                     "Practice unavailable"
 
                 else ->
-                    "Phrase " + (state.phraseIndex + 1) + " of 5"
+                    "Phrase " + (state.phraseIndex + 1) + " of " + (state.plan?.phrases?.size ?: 0)
             }
         }
 
@@ -260,7 +259,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 }
 
                 ui.action(
-                    "Start microphone check",
+                    "Check room and microphone",
                     primary = true
                 ) {
                     requestMicrophone()
@@ -280,37 +279,15 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 addMeter(ui)
             }
 
-            PracticePhase.CHECK -> {
-                ui.text(
-                    "Now say ‘Good morning’ in your usual voice.",
-                    size = 28f
-                )
-
-                ui.text(
-                    "Take your time, then tap I'm done."
-                )
-
-                addMeter(ui)
-
-                recordButton = ui.action(
-                    "I'm done",
-                    primary = true
-                ) {
-                    if (allowed() && !state.paused) {
-                        model.finishRecording()
-                    }
-                }
-            }
-
             PracticePhase.READY -> {
                 ui.text(
-                    "Microphone ready",
+                    "Room check complete",
                     size = 26f
                 )
 
                 ui.text(
-                    "This check does not count toward your five phrases " +
-                            "or change your speaking target."
+                    "Your assigned speaking target stays unchanged. " +
+                            "Keep the phone at the same distance during practice."
                 )
 
                 ui.action(
@@ -334,7 +311,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 ui.card(
                     "Phrases practiced: " +
                             (summary?.practicedPhrases ?: 0) +
-                            " of 5\n" +
+                            " of " + (summary?.phrases?.size ?: 0) + "\n" +
                             "Phrases reaching the speaking target: " +
                             (summary?.targetsMet ?: 0) +
                             "\nAttempts: " + state.attempts.size
@@ -583,7 +560,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
 
             ui.action(
-                if (state.phraseIndex == 4) {
+                if (state.phraseIndex == plan.phrases.lastIndex) {
                     "Finish practice"
                 } else {
                     "Continue"
@@ -622,7 +599,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                     !state.busy &&
                     currentUtterance == null &&
                     promptJob?.isActive != true &&
-                    (!state.listening || level != null)
+                    (!state.listening || state.microphoneReady)
 
         meter?.setProgressCompat(
             (
@@ -631,10 +608,21 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             false
         )
 
-        meterLabel?.text = if (level == null) {
-            "Voice level: —"
-        } else {
-            "Current level: " + format(level) + " dBFS"
+        meterLabel?.text = when {
+            !state.listening ->
+                "Voice level: —"
+
+            !state.microphoneReady ->
+                "Starting microphone…"
+
+            level == null ->
+                "No speech detected"
+
+            state.phase == PracticePhase.QUIET ->
+                "Background level: " + format(level) + " dBFS"
+
+            else ->
+                "Recent speech level: " + format(level) + " dBFS"
         }
 
         if (state.phase == PracticePhase.QUIET) {

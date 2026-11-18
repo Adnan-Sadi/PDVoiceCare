@@ -41,15 +41,18 @@ object DemoContent {
         val finalTargetsMet: Int? = null,
         val attempts: Int? = null,
         val simulated: Boolean = false,
-        val motion: MotionResult? = null
+        val motion: MotionResult? = null,
+        val phraseCount: Int = phraseGoal,
+        val assignedTargetDbfs: Double? = null,
+        val databaseId: String? = null
     ) {
         val goalCompleted: Boolean
-            get() = practicedPhrases == phraseGoal
+            get() = practicedPhrases >= phraseCount
 
         // This ID stays the same whenever the same fixture is displayed.
         // Session lookup also checks the patient ID.
         val id: String
-            get() = "$date-$hour-$minute"
+            get() = databaseId ?: "$date-$hour-$minute"
     }
 
     data class FeedbackNote(
@@ -248,7 +251,7 @@ object DemoContent {
             "Duration"
         }
 
-        return "${record.practicedPhrases} of $phraseGoal phrases completed\n" +
+        return "${record.practicedPhrases} of ${record.phraseCount} phrases completed\n" +
                 "$durationTitle: ${durationLabel(record.durationSeconds)}\n" +
                 status(record)
     }

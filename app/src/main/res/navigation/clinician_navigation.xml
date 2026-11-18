@@ -15,7 +15,7 @@
 
     <fragment
         android:id="@id/clinician_add_patient"
-        android:name="com.example.final_project.ui.common.ScreenFragment"
+        android:name="com.example.final_project.ui.clinician.AddPatientFragment"
         android:label="@string/nav_add_patient">
         <argument android:name="screen" app:argType="reference"
             android:defaultValue="@id/clinician_add_patient" />

@@ -12,6 +12,7 @@ import com.example.final_project.MHealthApplication
 import com.example.final_project.R
 import com.example.final_project.data.demo.DemoContent
 import com.example.final_project.data.model.UserRole
+import com.example.final_project.data.model.PracticeTimestamps
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
 import com.example.final_project.ui.home.HomeActivity
@@ -50,6 +51,10 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
     private var dataError = false
     // Target from the current plan, displayed with the patient's plan details.
     private var targetDbfs: Double? = null
+    private var assignedPhraseCount = 5
+    private var assignedPhrases: List<String> = emptyList()
+    private var dailyGoals = emptyMap<String, Int>()
+    private var recentAverageDbfs: Double? = null
     // Cancel an older refresh before starting another one.
     private var progressJob: Job? = null
 
@@ -66,7 +71,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     "Upcoming"
                 } else {
                     counts.first.toString() +
-                            " of 5 phrases practiced\n" +
+                            " of " + (dailyGoals[date] ?: assignedPhraseCount) + " phrases practiced\n" +
                             counts.second +
                             " phrases reached their speaking target"
                 }
@@ -81,6 +86,9 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
             dailyCounts = emptyMap()
             dataLoaded = false
             targetDbfs = null
+            dailyGoals = emptyMap()
+            assignedPhrases = emptyList()
+            recentAverageDbfs = null
             dataPatientId = user.id
         }
 
@@ -108,6 +116,19 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 }
 
                 targetDbfs = plan.targetDbfs
+                assignedPhraseCount = plan.dailyGoal
+                assignedPhrases = plan.phrases
+                dailyGoals = (0 until progress.length()).associate { index ->
+                    val row = progress.getJSONObject(index)
+                    row.getString("practice_date") to row.getInt("target_phrase_count")
+                }
+                val validLevels = (0 until sessions.length()).map { sessions.getJSONObject(it) }
+                    .sortedByDescending { PracticeTimestamps.instant(it.getString("started_at")) }
+                    .mapNotNull { row ->
+                        if (row.isNull("mean_voice_level_dbfs")) null
+                        else row.getDouble("mean_voice_level_dbfs").takeIf { it.isFinite() }
+                    }.take(7)
+                recentAverageDbfs = if (validLevels.isEmpty()) null else validLevels.average()
 
                 practiceRecords = List(
                     sessions.length()
@@ -161,7 +182,11 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                         } else {
                             row.getInt("targets_met")
                         },
-                        simulated = false
+                        simulated = false,
+                        phraseCount = row.optJSONArray("plan_phrases")?.length() ?: 5,
+                        assignedTargetDbfs = if (row.isNull("target_dbfs")) null
+                            else row.getDouble("target_dbfs"),
+                        databaseId = row.getString("id")
                     )
                 }.sortedByDescending {
                     it.date + "-" +
@@ -272,12 +297,12 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
         fun currentPlan(): String {
             return "Current plan\n" +
-                    "Read 5 phrases today\n" +
+                    "Read $assignedPhraseCount phrases today\n" +
                     "One short session each weekday\n" +
                     "Speaking target: " +
                     (targetDbfs?.toString() ?: "not loaded") +
                     " dBFS\n" +
-                    "About 2 minutes\n" +
+                    "Practice at your own pace\n" +
                     "Clinician: " +
                     clinicianName(user.assignedClinicianId)
         }
@@ -300,7 +325,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 day >= weekStart &&
                         day <= LocalDate.now() &&
                         day.dayOfWeek.value <= 5 &&
-                        counts.first >= 5
+                        counts.first >= (dailyGoals[date] ?: assignedPhraseCount)
             }
 
             return "This week\n" + completed +
@@ -340,10 +365,10 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
                 ui.card(
                     "Today's practice\n" +
-                            "Read 5 phrases today\n" +
-                            "About 2 minutes\n" +
+                            "Read ${dailyGoals[today] ?: assignedPhraseCount} phrases today\n" +
+                            "Practice at your own pace\n" +
                             if (dataLoaded) {
-                                "$completed of 5 phrases completed"
+                                "$completed of ${dailyGoals[today] ?: assignedPhraseCount} phrases completed"
                             } else {
                                 "Progress is not loaded"
                             },
@@ -351,7 +376,20 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                         completed
                     } else {
                         null
-                    }
+                    },
+                    goal = dailyGoals[today] ?: assignedPhraseCount
+                )
+
+                ui.card(
+                    "Speech practice reference\n" +
+                            "Average of latest 7 valid session means: " +
+                            (recentAverageDbfs?.let {
+                                String.format(java.util.Locale.US, "%.1f dBFS", it)
+                            } ?: "No readings yet") +
+                            "\nAssigned target: " +
+                            (targetDbfs?.let {
+                                String.format(java.util.Locale.US, "%.1f dBFS", it)
+                            } ?: "Not loaded")
                 )
 
                 ui.action(
@@ -452,19 +490,30 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                                     record.minute
                                 ) +
                                 "\n" +
-                                DemoContent.recordDetails(record)
+                                DemoContent.recordDetails(record) +
+                                "\nMean voice level: " +
+                                (record.meanVoiceLevelDbfs?.let {
+                                    String.format(java.util.Locale.US, "%.1f dBFS", it)
+                                } ?: "No reading") +
+                                "\nTarget for this session: " +
+                                (record.assignedTargetDbfs?.let {
+                                    String.format(java.util.Locale.US, "%.1f dBFS", it)
+                                } ?: "Not recorded")
                     )
                 }
             }
 
             R.id.patient_feedback -> {
                 ui.text(
-                    "Demo data",
+                    "Clinician feedback notes below are demonstration data.",
                     size = 14f,
                     color = R.color.app_text_secondary
                 )
 
                 ui.card(currentPlan())
+                assignedPhrases.forEachIndexed { index, phrase ->
+                    ui.text("${index + 1}. $phrase")
+                }
 
                 val notes =
                     DemoContent.feedback(user.id)

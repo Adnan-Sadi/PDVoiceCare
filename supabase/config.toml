@@ -1,0 +1,5 @@
+project_id = "final_project"
+
+[functions.create-patient]
+# Keep the platform JWT gate and the handler's verified-user/clinician checks.
+verify_jwt = true

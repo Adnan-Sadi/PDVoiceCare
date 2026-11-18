@@ -31,7 +31,6 @@ enum class PracticePhase {
     LOADING,
     SETUP,
     QUIET,
-    CHECK,
     READY,
     ATTEMPT,
     RESULT,
@@ -57,8 +56,10 @@ data class PracticeUiState(
     val attempt: Int = 1,
     // Remaining whole seconds shown during the quiet-room check.
     val countdown: Int = 2,
-    // Latest frame shown by the meter; this is not the final median score.
+    // Rolling median for the meter; null when no recent usable frames exist.
     val liveLevel: Double? = null,
+    // True after the current capture has delivered audio to the meter.
+    val microphoneReady: Boolean = false,
     // Unrounded score for the finished attempt, or null for insufficient usable audio.
     val resultLevel: Double? = null,
     // Instruction or feedback shown for the current stage.
@@ -99,7 +100,7 @@ class PracticeViewModel(
     private var captureJob: Job? = null
     // Changes whenever capture is cancelled; old callbacks must match this value before updating the UI.
     private var operation = 0
-    // Quiet-room median for this run. It sets the retention cutoff, not the speaking target.
+    // Quiet-room median for this run. Used only to check room suitability.
     private var backgroundDbfs: Double? = null
     // Recording format and settings captured during setup, saved with the session.
     private var inputInfo = "{}"
@@ -181,7 +182,7 @@ class PracticeViewModel(
         )
     }
 
-    // Start a fresh background estimate and setup phrase. Neither is a practice attempt.
+    // Start a fresh room estimate. It does not change the target or count as practice.
     fun startCheck() {
         val plan = state.value.plan ?: return
 
@@ -193,6 +194,7 @@ class PracticeViewModel(
             phase = PracticePhase.QUIET,
             paused = false,
             listening = true,
+            microphoneReady = false,
             countdown = 2,
             message = "",
             liveLevel = null
@@ -202,15 +204,9 @@ class PracticeViewModel(
             try {
                 val quiet = recorder.capture(
                     maximumMs = SpeechSettings.quietMs,
-                    keepPcm = false
-                ) { level, elapsed ->
-                    updateMeter(
-                        token,
-                        level,
-                        elapsed,
-                        quiet = true
-                    )
-                }
+                    keepPcm = false,
+                    onFrame = meterCallback(token, quiet = true)
+                )
 
                 if (token != operation) return@launch
 
@@ -239,44 +235,16 @@ class PracticeViewModel(
                     return@launch
                 }
 
-                // The speech cutoff must stay below the assigned target or the room check must be repeated.
+                // Keep the room reference and capture settings with this session.
                 backgroundDbfs = background
                 inputInfo = quiet.inputInfo
 
                 mutableState.value = state.value.copy(
-                    phase = PracticePhase.CHECK,
-                    listening = true,
-                    liveLevel = null
-                )
-
-                val sample = recorder.capture(
-                    keepPcm = false
-                ) { level, elapsed ->
-                    updateMeter(token, level, elapsed)
-                }
-
-                if (token != operation) return@launch
-
-                val reading = SpeechMeasurement.scoreSpeech(
-                    levels = sample.levels,
-                    speechFrames = sample.speechFrames,
-                    targetDbfs = plan.targetDbfs
-                )
-
-                mutableState.value = state.value.copy(
-                    phase = if (reading.levelDbfs != null) {
-                        PracticePhase.READY
-                    } else {
-                        PracticePhase.SETUP
-                    },
+                    phase = PracticePhase.READY,
                     listening = false,
+                    microphoneReady = false,
                     liveLevel = null,
-                    message = if (reading.levelDbfs != null) {
-                        "Microphone ready"
-                    } else {
-                        "We could not pick up enough of your voice. " +
-                                "Keep the phone close and retry the check."
-                    }
+                    message = "Room check complete"
                 )
             } catch (exception: CancellationException) {
                 throw exception
@@ -338,6 +306,7 @@ class PracticeViewModel(
 
         mutableState.value = state.value.copy(
             listening = true,
+            microphoneReady = false,
             busy = false,
             liveLevel = null,
             resultLevel = null,
@@ -346,9 +315,9 @@ class PracticeViewModel(
 
         captureJob = viewModelScope.launch {
             try {
-                val capture = recorder.capture { level, elapsed ->
-                    updateMeter(token, level, elapsed)
-                }
+                val capture = recorder.capture(
+                    onFrame = meterCallback(token)
+                )
 
                 if (token != operation) return@launch
 
@@ -463,10 +432,44 @@ class PracticeViewModel(
         }
     }
 
-    // token identifies the current capture, level is dBFS, and elapsed is captured audio time in ms.
+    // Each capture gets its own window, so previous attempts cannot affect the meter.
+    private fun meterCallback(
+        token: Int,
+        quiet: Boolean = false
+    ): suspend (Double, Boolean, Int) -> Unit {
+        val window = ArrayDeque<Double?>()
+        val windowFrames = 300 / SpeechSettings.frameMs
+
+        return { level, isSpeech, elapsed ->
+            // Keep one entry per audio frame, including pauses.
+            window.addLast(
+                if (quiet || isSpeech) level else null
+            )
+
+            while (window.size > windowFrames) {
+                window.removeFirst()
+            }
+
+            val retained = window.filterNotNull()
+
+            updateMeter(
+                token = token,
+                level = if (retained.isEmpty()) {
+                    null
+                } else {
+                    SpeechMeasurement.median(retained)
+                },
+                elapsed = elapsed,
+                quiet = quiet
+            )
+        }
+    }
+
+    // token identifies the capture; level is the rolling dBFS reading,
+    // and elapsed is captured audio time in milliseconds.
     private suspend fun updateMeter(
         token: Int,
-        level: Double,
+        level: Double?,
         elapsed: Int,
         quiet: Boolean = false
     ) {
@@ -477,6 +480,7 @@ class PracticeViewModel(
             if (token == operation) {
                 mutableState.value = state.value.copy(
                     liveLevel = level,
+                    microphoneReady = true,
                     countdown = if (quiet) {
                         (
                                 (SpeechSettings.quietMs - elapsed + 999) /
@@ -493,9 +497,8 @@ class PracticeViewModel(
     fun finishRecording() {
         if (
             state.value.listening &&
-            state.value.liveLevel != null &&
+            state.value.microphoneReady &&
             state.value.phase in listOf(
-                PracticePhase.CHECK,
                 PracticePhase.ATTEMPT
             )
         ) {
@@ -537,8 +540,7 @@ class PracticeViewModel(
 
         val phase = when {
             state.value.phase in listOf(
-                PracticePhase.QUIET,
-                PracticePhase.CHECK
+                PracticePhase.QUIET
             ) -> PracticePhase.SETUP
 
             else -> state.value.phase
@@ -604,7 +606,7 @@ class PracticeViewModel(
             state.value.phase != PracticePhase.RESULT
         ) return
 
-        if (state.value.phraseIndex == 4) {
+        if (state.value.phraseIndex == (state.value.plan?.phrases?.lastIndex ?: return)) {
             end(completed = true)
         } else {
             mutableState.value = state.value.copy(
@@ -617,7 +619,7 @@ class PracticeViewModel(
         }
     }
 
-    // completed means the five-phrase flow was finished, not that every phrase reached its target.
+    // completed means the assigned phrase list was finished, not that every phrase reached its target.
     fun end(completed: Boolean = false) {
         if (state.value.phase == PracticePhase.SUMMARY) return
 

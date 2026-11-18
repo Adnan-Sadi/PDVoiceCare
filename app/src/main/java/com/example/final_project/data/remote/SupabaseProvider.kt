@@ -3,6 +3,7 @@ package com.example.final_project.data.remote
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.functions.Functions
 
 object SupabaseProvider {
 
@@ -26,6 +27,7 @@ object SupabaseProvider {
             }
 
             install(Postgrest)
+            install(Functions)
         }
     }
 }
