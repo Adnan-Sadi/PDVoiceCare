@@ -13,6 +13,13 @@
     <color name="app_selected_content">#153E75</color>
     <color name="app_outline">#64748B</color>
 
+    <!-- Separate structural borders, meter tracks and disabled controls from content. -->
+    <color name="app_card_outline">#CBD5E1</color>
+    <color name="app_meter_track">#CBD5E1</color>
+    <color name="app_chart_grid">#CBD5E1</color>
+    <color name="app_disabled_content">#586579</color>
+    <color name="app_disabled_background">#E2E8F0</color>
+
     <!-- Status colors always appear with a written message. -->
     <color name="app_success">#166534</color>
     <color name="app_success_container">#DCFCE7</color>

@@ -1,6 +1,7 @@
 package com.example.final_project.ui.common
 
 import android.os.Bundle
+import android.content.res.ColorStateList
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -267,6 +268,12 @@ class ScreenFragment : Fragment(R.layout.fragment_page) {
         if (destructive) {
             button.setTextColor(
                 ContextCompat.getColor(requireContext(), R.color.app_error)
+            )
+            button.strokeColor = ColorStateList.valueOf(
+                ContextCompat.getColor(requireContext(), R.color.app_error)
+            )
+            button.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(requireContext(), R.color.app_error_container)
             )
         }
 

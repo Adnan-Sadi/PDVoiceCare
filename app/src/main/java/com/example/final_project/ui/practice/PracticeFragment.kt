@@ -9,6 +9,8 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.View
+import android.view.Gravity
+import android.graphics.Typeface
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -24,6 +26,7 @@ import com.example.final_project.R
 import com.example.final_project.audio.SpeechSettings
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
+import com.example.final_project.ui.common.UiTone
 import com.example.final_project.ui.home.HomeActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -240,7 +243,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
 
             PracticePhase.ERROR -> {
-                ui.text(state.message)
+                ui.notice(state.message, UiTone.ERROR)
 
                 ui.action("Retry", primary = true) {
                     if (allowed()) model.loadPlan()
@@ -255,7 +258,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 )
 
                 if (state.message.isNotEmpty()) {
-                    ui.text(state.message)
+                    ui.notice(state.message, UiTone.ATTENTION)
                 }
 
                 ui.action(
@@ -267,10 +270,14 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
 
             PracticePhase.QUIET -> {
-                countdownLabel = ui.text(
-                    "Stay quiet for two seconds",
-                    size = 26f
-                )
+                ui.text("Stay quiet for two seconds", size = 22f)
+                countdownLabel = ui.notice(
+                    "${state.countdown} s",
+                    UiTone.ATTENTION,
+                    size = 48f
+                ).apply {
+                    gravity = Gravity.CENTER
+                }
 
                 ui.text(
                     "We are estimating the room background."
@@ -280,8 +287,9 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
 
             PracticePhase.READY -> {
-                ui.text(
+                ui.notice(
                     "Room check complete",
+                    UiTone.SUCCESS,
                     size = 26f
                 )
 
@@ -314,11 +322,20 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                             " of " + (summary?.phrases?.size ?: 0) + "\n" +
                             "Phrases reaching the speaking target: " +
                             (summary?.targetsMet ?: 0) +
-                            "\nAttempts: " + state.attempts.size
+                            "\nAttempts: " + state.attempts.size,
+                    tone = UiTone.INFO,
+                    metric = "${summary?.targetsMet ?: 0} phrases reached target"
                 )
 
                 if (state.saveMessage.isNotEmpty()) {
-                    ui.text(state.saveMessage)
+                    ui.notice(
+                        state.saveMessage,
+                        when {
+                            state.saveMessage == "Practice saved." -> UiTone.SUCCESS
+                            state.saving -> UiTone.INFO
+                            else -> UiTone.ATTENTION
+                        }
+                    )
                 }
 
                 if (
@@ -364,7 +381,8 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             ui.action(
                 if (state.paused) "Resume" else "Pause",
                 compact = true,
-                parent = controls
+                parent = controls,
+                tone = if (state.paused) UiTone.SUCCESS else UiTone.ATTENTION
             ) {
                 if (allowed()) {
                     stopSpeech()
@@ -382,7 +400,8 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             ui.action(
                 "End practice",
                 compact = true,
-                parent = controls
+                parent = controls,
+                tone = UiTone.ERROR
             ) {
                 showEndDialog()
             }
@@ -398,7 +417,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
     ) {
         val plan = state.plan ?: return
 
-        ui.progress(state.phraseIndex)
+        ui.progress(state.phraseIndex, goal = plan.phrases.size)
 
         ui.text(
             "Attempt " + state.attempt +
@@ -407,7 +426,8 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
         )
 
         ui.card(
-            plan.phrases[state.phraseIndex]
+            plan.phrases[state.phraseIndex],
+            tone = UiTone.INFO
         ).findViewById<TextView>(
             R.id.card_text
         ).apply {
@@ -437,7 +457,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
             }
         }.isEnabled = state.textSizeSp < 40f
 
-        ui.action("Hear phrase") {
+        ui.action("Hear phrase", tone = UiTone.NOTE) {
             if (allowed()) {
                 val current = model.state.value
 
@@ -488,16 +508,24 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
 
         ui.put(feedback)
 
-        ui.text(
+        ui.notice(
             "Speaking target: " +
                     format(plan.targetDbfs) + " dBFS",
-            size = 16f
+            UiTone.ATTENTION,
+            size = 18f
         )
 
         addMeter(ui)
 
         if (state.message.isNotEmpty()) {
-            ui.text(state.message)
+            ui.notice(
+                state.message,
+                when {
+                    state.phase != PracticePhase.RESULT || state.busy -> UiTone.INFO
+                    state.attempts.lastOrNull()?.outcome == "target_reached" -> UiTone.SUCCESS
+                    else -> UiTone.ATTENTION
+                }
+            )
         }
 
         if (state.phase == PracticePhase.ATTEMPT) {
@@ -507,7 +535,8 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 } else {
                     "Record phrase"
                 },
-                primary = true
+                primary = true,
+                tone = if (state.listening) UiTone.SUCCESS else null
             ) {
                 if (allowed() && !state.paused) {
                     if (model.state.value.listening) {
@@ -520,7 +549,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 }
             }
         } else {
-            ui.text(
+            ui.card(
                 "Attempt level: " +
                         (
                                 state.resultLevel?.let {
@@ -528,7 +557,12 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                                 } ?: "No usable reading"
                                 ) +
                         "\nSpeaking target: " +
-                        format(plan.targetDbfs) + " dBFS"
+                        format(plan.targetDbfs) + " dBFS",
+                tone = if (state.attempts.lastOrNull()?.outcome == "target_reached") {
+                    UiTone.SUCCESS
+                } else {
+                    UiTone.ATTENTION
+                }
             )
 
             val attempt = state.attempts.lastOrNull()
@@ -539,7 +573,7 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                     state.attempt <
                     SpeechSettings.maximumAttempts
                 ) {
-                    ui.action("Try again") {
+                    ui.action("Try again", tone = UiTone.ATTENTION) {
                         afterPrompt {
                             model.retry()
                         }
@@ -565,15 +599,22 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
     private fun addMeter(ui: DemoViews) {
         meterLabel = ui.text(
             "Voice level",
-            size = 16f
-        )
+            size = 24f,
+            color = R.color.app_primary
+        ).apply {
+            setTypeface(typeface, Typeface.BOLD)
+        }
 
         meter = LinearProgressIndicator(
             requireContext()
         ).apply {
             max = 1200
             isIndeterminate = false
-            trackThickness = ui.dp(8)
+            trackThickness = ui.dp(16)
+            trackCornerRadius = ui.dp(8)
+            trackColor = ContextCompat.getColor(requireContext(), R.color.app_meter_track)
+            setIndicatorColor(ContextCompat.getColor(requireContext(), R.color.app_primary))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             ui.put(this)
         }
     }
@@ -613,10 +654,20 @@ class PracticeFragment : Fragment(R.layout.fragment_page) {
                 "Recent speech level: " + format(level) + " dBFS"
         }
 
+        // These colors describe only the displayed live level; scoring remains in the ViewModel.
+        val levelColor = when {
+            !state.listening || !state.microphoneReady || level == null -> R.color.app_text_secondary
+            state.phase == PracticePhase.QUIET -> R.color.app_primary
+            state.plan?.targetDbfs?.let { level >= it } == true -> R.color.app_success
+            else -> R.color.app_attention
+        }
+        meterLabel?.setTextColor(ContextCompat.getColor(requireContext(), levelColor))
+        meter?.setIndicatorColor(ContextCompat.getColor(requireContext(), levelColor))
+
         if (state.phase == PracticePhase.QUIET) {
-            countdownLabel?.text =
-                "Stay quiet for two seconds\n" +
-                        state.countdown
+            countdownLabel?.text = "${state.countdown} s"
+            countdownLabel?.contentDescription =
+                "${state.countdown} seconds remaining. Stay quiet."
         }
     }
 

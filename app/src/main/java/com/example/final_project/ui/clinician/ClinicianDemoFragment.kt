@@ -20,6 +20,7 @@ import com.example.final_project.data.model.AppUser
 import com.example.final_project.data.repository.SupabaseUserRepository
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
+import com.example.final_project.ui.common.UiTone
 import com.example.final_project.ui.home.HomeActivity
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -142,8 +143,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
             ui.text("Loading saved patient information…")
             return
         }
-        state.error?.let { ui.card(it) }
-        state.message?.let { ui.card(it) }
+        state.error?.let { ui.notice(it, UiTone.ERROR) }
+        state.message?.let { ui.notice(it, UiTone.SUCCESS) }
         ui.action(if (screenId == R.id.clinician_goals) "Discard edits and reload" else "Refresh") {
             fields.clear()
             drafts.clear()
@@ -171,7 +172,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         if (patients.isEmpty()) ui.card("No assigned patients yet.")
         patients.forEach { patient ->
             ui.card(
-                "${patient.name}\nView practice plan and saved sessions →"
+                "${patient.name}\nView practice plan and saved sessions →",
+                tone = UiTone.INFO
             ).apply {
                 isFocusable = true
                 setOnClickListener { open(patient, R.id.clinician_patient_overview) }
@@ -188,19 +190,21 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
             ui.card(
                 "Current practice plan\n" +
                         "${plan.dailyGoal} phrases per day\n" +
-                        "Assigned speaking target: ${level(plan.targetDbfs)}"
+                        "Assigned speaking target: ${level(plan.targetDbfs)}",
+                tone = UiTone.INFO
             )
         }
         ui.card(
             "Recent recorded voice levels\n" +
                     "Latest session mean: ${level(state.sessions.firstOrNull()?.meanVoiceLevelDbfs)}\n" +
                     "Average of latest 7 valid session means: " +
-                    level(PracticeStatistics.recentSessionMean(state.sessions))
+                    level(PracticeStatistics.recentSessionMean(state.sessions)),
+            tone = UiTone.INFO
         )
         ui.action("Edit practice goals", primary = true) {
             open(patient, R.id.clinician_goals)
         }
-        ui.action("Preview feedback (demo)") {
+        ui.action("Preview feedback (demo)", tone = UiTone.NOTE) {
             open(patient, R.id.clinician_feedback)
         }
         voiceHistory(ui, patient.id)
@@ -225,7 +229,7 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
             bars = false,
             reference = state.plan?.targetDbfs?.toFloat()
         )
-        ui.text("Reference line: current assigned target. Each session retains its original target.")
+        ui.notice("Dashed amber line: current assigned target. Each session retains its original target.", UiTone.ATTENTION, size = 16f)
     }
 
     private fun practiceWeek(ui: DemoViews, patientId: String) {
@@ -235,10 +239,15 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         (6 downTo 0).forEach { offset ->
             val date = today.minusDays(offset.toLong()).toString()
             val day = daily[date]
-            ui.text(
-                DemoContent.dateLabel(date) + ": " +
+            ui.card(
+                DemoContent.dateLabel(date) + "\n" +
                         if (day == null) "No saved practice"
-                        else "${day.practicedPhrases}/${day.goal} phrases · ${day.targetsMet} reached target"
+                        else "${day.practicedPhrases}/${day.goal} phrases · ${day.targetsMet} reached target",
+                tone = when {
+                    day == null -> UiTone.NEUTRAL
+                    day.practicedPhrases >= day.goal -> UiTone.SUCCESS
+                    else -> UiTone.INFO
+                }
             )
         }
     }
@@ -263,7 +272,9 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
                     "Mean recorded voice level: ${level(record.meanVoiceLevelDbfs)}\n" +
                     "Assigned target for this session: ${level(record.targetDbfs)}\n" +
                     "Speaking time meeting target: " +
-                    (record.speakingTimeMeetingTargetPercent?.let { "$it%" } ?: "No reading")
+                    (record.speakingTimeMeetingTargetPercent?.let { "$it%" } ?: "No reading"),
+            tone = UiTone.INFO,
+            metric = "${record.practicedPhrases} of ${record.phraseCount} phrases practiced"
         )
         ui.text("Phrase attempts", size = 20f, heading = true)
         if (state.attempts.isEmpty()) ui.card("No finished attempts saved.")
@@ -276,7 +287,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
                         "Detected speech: ${attempt.retainedMs} ms\n" +
                         "Result: ${attempt.outcome.replace('_', ' ')}\n" +
                         "Word check: ${attempt.recognitionStatus.replace('_', ' ')}" +
-                        (attempt.transcript?.let { "\nRecognized: $it" } ?: "")
+                        (attempt.transcript?.let { "\nRecognized: $it" } ?: ""),
+                tone = if (attempt.outcome == "target_reached") UiTone.SUCCESS else UiTone.ATTENTION
             )
         }
         ui.text("Motion / tremor result", size = 20f, heading = true)
@@ -285,7 +297,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
 
     private fun motion(ui: DemoViews, record: DemoContent.SessionRecord?) {
         ui.card(
-            "Demonstration only\nTremor analysis is not connected to recorded sessions yet."
+            "Demonstration only\nTremor analysis is not connected to recorded sessions yet.",
+            tone = UiTone.ATTENTION
         )
     }
 
@@ -294,7 +307,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
             "${stamp(record)}\n" +
                     "${record.practicedPhrases}/${record.phraseCount} phrases · " +
                     "${DemoContent.durationLabel(record.durationSeconds)}\n" +
-                    "Mean level: ${level(record.meanVoiceLevelDbfs)}\n\nView session →"
+                    "Mean level: ${level(record.meanVoiceLevelDbfs)}\n\nView session →",
+            tone = UiTone.INFO
         ).apply {
             isFocusable = true
             setOnClickListener {
@@ -314,24 +328,25 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         ui.text("Assigned practice plan", size = 20f, heading = true)
         ui.card(
             "Average of latest 7 valid session means\n" +
-                    level(PracticeStatistics.recentSessionMean(state.sessions))
+                    level(PracticeStatistics.recentSessionMean(state.sessions)),
+            tone = UiTone.INFO
         )
         field(ui, "target", "Assigned speaking target (dBFS)", plan.targetDbfs.toString())
         fields.getValue("target").inputType = InputType.TYPE_CLASS_NUMBER or
                 InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
-        ui.text("$count phrases per session and daily goal")
+        ui.notice("$count phrases per session and daily goal", UiTone.INFO)
         repeat(count) { index ->
             field(
                 ui, "phrase_$index", "Phrase ${index + 1}",
                 plan.phrases.getOrNull(index).orEmpty(), multiline = true
             )
         }
-        ui.action("Add phrase") {
+        ui.action("Add phrase", tone = UiTone.INFO) {
             captureDraft()
             drafts["count"] = (count + 1).toString()
             render(requireView())
         }.isEnabled = !state.saving && count < PracticePlan.maximumPhrases
-        ui.action("Remove last phrase") {
+        ui.action("Remove last phrase", tone = UiTone.ERROR) {
             captureDraft()
             drafts["count"] = (count - 1).toString()
             render(requireView())
@@ -374,7 +389,7 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
 
         fields.getValue("message").minLines = 5
 
-        ui.action("Preview feedback", primary = true) {
+        ui.action("Preview feedback", primary = true, tone = UiTone.NOTE) {
             val message = entered("message").trim()
 
             if (message.isEmpty()) {

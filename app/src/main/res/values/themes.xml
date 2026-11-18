@@ -8,7 +8,7 @@
 
         <!-- Use the system font and explicit theme colors. -->
         <item name="android:fontFamily">sans</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
 
         <item name="android:windowBackground">@color/app_background</item>
         <item name="android:colorBackground">@color/app_background</item>

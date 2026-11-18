@@ -1,10 +1,17 @@
 package com.example.final_project.ui.patient
 
 import android.os.Bundle
+import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.CalendarView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
@@ -15,6 +22,7 @@ import com.example.final_project.data.model.UserRole
 import com.example.final_project.data.model.PracticeTimestamps
 import com.example.final_project.session.DemoSession
 import com.example.final_project.ui.common.DemoViews
+import com.example.final_project.ui.common.UiTone
 import com.example.final_project.ui.home.HomeActivity
 import java.time.DayOfWeek
 import java.time.OffsetDateTime
@@ -333,9 +341,10 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
         }
 
         if (dataError) {
-            ui.text(
+            ui.notice(
                 "Saved practice could not be refreshed. " +
-                        "Check your connection."
+                        "Check your connection.",
+                UiTone.ERROR
             )
 
             ui.action("Retry loading practice") {
@@ -364,21 +373,46 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     dailyCounts[today]?.first ?: 0
 
                 ui.card(
-                    "Today's practice\n" +
-                            "Read ${dailyGoals[today] ?: assignedPhraseCount} phrases today\n" +
-                            "Practice at your own pace\n" +
-                            if (dataLoaded) {
-                                "$completed of ${dailyGoals[today] ?: assignedPhraseCount} phrases completed"
-                            } else {
-                                "Progress is not loaded"
-                            },
+                    "Today's practice\nPractice at your own pace",
                     completed = if (dataLoaded) {
                         completed
                     } else {
                         null
                     },
-                    goal = dailyGoals[today] ?: assignedPhraseCount
+                    goal = dailyGoals[today] ?: assignedPhraseCount,
+                    tone = if (dataLoaded && completed >= (dailyGoals[today] ?: assignedPhraseCount)) {
+                        UiTone.SUCCESS
+                    } else {
+                        UiTone.INFO
+                    },
+                    metric = if (dataLoaded) {
+                        "$completed of ${dailyGoals[today] ?: assignedPhraseCount} phrases completed"
+                    } else {
+                        "Progress is not loaded"
+                    }
                 )
+
+                if (dataLoaded) {
+                    ui.notice(
+                        (if (completed >= (dailyGoals[today] ?: assignedPhraseCount)) {
+                            "Daily practice goal met"
+                        } else {
+                            "Daily practice goal in progress"
+                        }) + "\n${dailyCounts[today]?.second ?: 0} phrases reached their speaking target",
+                        if (completed >= (dailyGoals[today] ?: assignedPhraseCount)) {
+                            UiTone.SUCCESS
+                        } else {
+                            UiTone.INFO
+                        }
+                    )
+                }
+
+                ui.action(
+                    "Start practice",
+                    primary = true
+                ) {
+                    host.open(R.id.patient_practice)
+                }
 
                 ui.card(
                     "Speech practice reference\n" +
@@ -392,18 +426,12 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                             } ?: "Not loaded")
                 )
 
-                ui.action(
-                    "Start practice",
-                    primary = true
-                ) {
-                    host.open(R.id.patient_practice)
-                }
-
-                ui.card(weekText())
+                ui.card(weekText(), tone = UiTone.INFO)
 
                 ui.text(
                     "Latest clinician feedback",
                     size = 20f,
+                    color = R.color.app_clinician_note,
                     heading = true
                 )
 
@@ -428,7 +456,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     color = R.color.app_text_secondary
                 )
 
-                ui.card(weekText())
+                ui.card(weekText(), tone = UiTone.INFO)
 
                 ui.text(
                     "Practice calendar",
@@ -452,10 +480,10 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
                 ui.put(calendar)
 
-                val summary = ui.card(
-                    daySummary(selectedDate)
-                ).findViewById<TextView>(
-                    R.id.card_text
+                val summary = ui.notice(
+                    daySummary(selectedDate),
+                    UiTone.INFO,
+                    size = 18f
                 )
 
                 calendar.setOnDateChangeListener {
@@ -482,6 +510,17 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 }
 
                 records.forEach { record ->
+                    val details = DemoContent.recordDetails(record)
+                    val voiceLevel = "Mean voice level: " +
+                            (record.meanVoiceLevelDbfs?.let {
+                                String.format(java.util.Locale.US, "%.1f dBFS", it)
+                            } ?: "No reading")
+                    val target = "Target for this session: " +
+                            (record.assignedTargetDbfs?.let {
+                                String.format(java.util.Locale.US, "%.1f dBFS", it)
+                            } ?: "Not recorded")
+                    val tone = if (record.goalCompleted) UiTone.SUCCESS else UiTone.INFO
+
                     ui.card(
                         "${DemoContent.dateLabel(record.date)}, " +
                                 DemoContent.timeLabel(
@@ -489,17 +528,45 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                                     record.hour,
                                     record.minute
                                 ) +
-                                "\n" +
-                                DemoContent.recordDetails(record) +
-                                "\nMean voice level: " +
-                                (record.meanVoiceLevelDbfs?.let {
-                                    String.format(java.util.Locale.US, "%.1f dBFS", it)
-                                } ?: "No reading") +
-                                "\nTarget for this session: " +
-                                (record.assignedTargetDbfs?.let {
-                                    String.format(java.util.Locale.US, "%.1f dBFS", it)
-                                } ?: "Not recorded")
-                    )
+                                "\n" + details +
+                                "\n\n" + voiceLevel +
+                                "\n" + target,
+                        completed = record.practicedPhrases,
+                        goal = record.phraseCount,
+                        tone = tone
+                    ).findViewById<TextView>(R.id.card_text).apply {
+                        // Keep the card heading spans and emphasize individual summary lines.
+                        text = SpannableString(text).apply {
+                            fun highlight(line: String, color: Int, scale: Float = 1f) {
+                                val start = indexOf(line)
+                                if (start < 0) return
+                                val end = start + line.length
+                                setSpan(
+                                    ForegroundColorSpan(ContextCompat.getColor(requireContext(), color)),
+                                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                                )
+                                setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                setSpan(RelativeSizeSpan(scale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+
+                            highlight(details.substringBefore('\n'), tone.foreground, 1.25f)
+                            highlight(
+                                DemoContent.status(record),
+                                if (record.goalCompleted) R.color.app_success else R.color.app_attention
+                            )
+                            // Missing readings remain neutral; colors do not infer a speech outcome.
+                            highlight(
+                                voiceLevel,
+                                if (record.meanVoiceLevelDbfs != null) R.color.app_primary else R.color.app_text_secondary,
+                                1.2f
+                            )
+                            highlight(
+                                target,
+                                if (record.assignedTargetDbfs != null) R.color.app_attention else R.color.app_text_secondary,
+                                1.1f
+                            )
+                        }
+                    }
                 }
             }
 
@@ -510,7 +577,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     color = R.color.app_text_secondary
                 )
 
-                ui.card(currentPlan())
+                ui.card(currentPlan(), tone = UiTone.INFO)
                 assignedPhrases.forEachIndexed { index, phrase ->
                     ui.text("${index + 1}. $phrase")
                 }

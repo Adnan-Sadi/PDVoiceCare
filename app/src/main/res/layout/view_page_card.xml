@@ -8,7 +8,8 @@
     app:cardBackgroundColor="@color/app_surface"
     app:cardCornerRadius="16dp"
     app:cardElevation="0dp"
-    app:strokeWidth="0dp">
+    app:strokeColor="@color/app_card_outline"
+    app:strokeWidth="1dp">
 
     <TextView
         android:id="@+id/card_text"

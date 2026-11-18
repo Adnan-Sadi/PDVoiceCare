@@ -124,7 +124,7 @@ internal class ClinicianChartView(
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
-        paint.color = color(R.color.app_outline)
+        paint.color = color(R.color.app_chart_grid)
         labels.color = color(R.color.app_text_secondary)
         labels.textAlign = Paint.Align.RIGHT
 
@@ -149,8 +149,8 @@ internal class ClinicianChartView(
         canvas.drawLine(left, bottom, right, bottom, paint)
 
         // The nearby TextView labels this dashed target line.
-        paint.color = color(R.color.app_text_secondary)
-        paint.strokeWidth = dp(2f)
+        paint.color = color(R.color.app_attention)
+        paint.strokeWidth = dp(3f)
         paint.pathEffect = dashed
         target?.let { canvas.drawLine(left, y(it), right, y(it), paint) }
         paint.pathEffect = null

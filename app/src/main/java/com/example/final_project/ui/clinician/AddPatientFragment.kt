@@ -14,6 +14,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.final_project.R
 import com.example.final_project.ui.common.DemoViews
+import com.example.final_project.ui.common.UiTone
+import androidx.core.content.ContextCompat
 import com.example.final_project.ui.home.HomeActivity
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -50,7 +52,9 @@ class AddPatientFragment : Fragment(R.layout.fragment_page) {
         field("target", "Assigned speaking target (dBFS)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED)
         ui.text("The patient will be assigned to you and asked to change this password on first login.")
-        val status = ui.text("")
+        val status = ui.text("", color = R.color.app_error).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val create = ui.action("Create patient", primary = true) {
             val name = entered("name").trim()
             val email = entered("email").trim()
@@ -73,7 +77,7 @@ class AddPatientFragment : Fragment(R.layout.fragment_page) {
                         if (content.childCount > 1) content.removeViews(1, content.childCount - 1)
                         fields.clear()
                         val resultUi = DemoViews(this@AddPatientFragment, content)
-                        resultUi.card("Patient created\n${state.name}\n${state.email}\nInitial plan: 5 editable phrases.")
+                        resultUi.card("Patient created\n${state.name}\n${state.email}\nInitial plan: 5 editable phrases.", tone = UiTone.SUCCESS)
                         resultUi.action("View patient", primary = true) {
                             host.open(R.id.clinician_patient_overview, bundleOf("patientId" to state.patientId))
                         }
@@ -83,6 +87,10 @@ class AddPatientFragment : Fragment(R.layout.fragment_page) {
                         create.text = if (state.saving) "Creating patient…" else "Create patient"
                         fields.values.forEach { it.isEnabled = !state.saving }
                         status.text = state.error ?: if (state.saving) "Creating patient account…" else ""
+                        status.setTextColor(ContextCompat.getColor(
+                            requireContext(),
+                            if (state.saving) R.color.app_primary else R.color.app_error
+                        ))
                     }
                 }
             }

@@ -1,12 +1,16 @@
 package com.example.final_project.ui.common
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -20,6 +24,17 @@ import com.example.final_project.data.demo.DemoContent
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.LinearProgressIndicator
+
+// Each tone pairs a readable foreground with a background in both themes.
+// Written labels still communicate meaning independently of color.
+internal enum class UiTone(val foreground: Int, val background: Int) {
+    NEUTRAL(R.color.app_text_primary, R.color.app_surface),
+    INFO(R.color.app_primary, R.color.app_selected_background),
+    SUCCESS(R.color.app_success, R.color.app_success_container),
+    ATTENTION(R.color.app_attention, R.color.app_attention_container),
+    NOTE(R.color.app_clinician_note, R.color.app_clinician_note_container),
+    ERROR(R.color.app_error, R.color.app_error_container)
+}
 
 // Reuse the app's existing visual styles without changing shared screen layouts.
 internal class DemoViews(
@@ -70,6 +85,18 @@ internal class DemoViews(
         }
     }
 
+    fun notice(value: String, tone: UiTone, size: Float = 20f): TextView {
+        return text(value, size, tone.foreground).apply {
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(ContextCompat.getColor(context, tone.background))
+                setStroke(dp(1), ContextCompat.getColor(context, tone.foreground))
+            }
+        }
+    }
+
     fun progress(
         value: Int,
         parent: LinearLayout = content,
@@ -82,10 +109,13 @@ internal class DemoViews(
             trackCornerRadius = dp(4)
             trackColor = ContextCompat.getColor(
                 context,
-                R.color.app_selected_background
+                R.color.app_meter_track
             )
             setIndicatorColor(
-                ContextCompat.getColor(context, R.color.app_primary)
+                ContextCompat.getColor(
+                    context,
+                    if (value >= goal) R.color.app_success else R.color.app_primary
+                )
             )
             setProgressCompat(value, false)
             contentDescription =
@@ -98,13 +128,22 @@ internal class DemoViews(
         value: String,
         note: Boolean = false,
         completed: Int? = null,
-        goal: Int = DemoContent.phraseGoal
+        goal: Int = DemoContent.phraseGoal,
+        tone: UiTone = if (note) UiTone.NOTE else UiTone.NEUTRAL,
+        metric: String? = null
     ): MaterialCardView {
         val card = fragment.layoutInflater.inflate(
             R.layout.view_page_card,
             content,
             false
         ) as MaterialCardView
+
+        card.setCardBackgroundColor(ContextCompat.getColor(context, tone.background))
+        card.strokeColor = ContextCompat.getColor(
+            context,
+            if (tone == UiTone.NEUTRAL) R.color.app_card_outline else tone.foreground
+        )
+        card.strokeWidth = dp(1)
 
         val label = card.findViewById<TextView>(R.id.card_text)
 
@@ -119,18 +158,17 @@ internal class DemoViews(
                 firstLineEnd,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
-        }
-
-        if (note) {
-            // A thin purple border identifies a clinician note.
-            card.strokeColor = ContextCompat.getColor(
-                context,
-                R.color.app_clinician_note
+            setSpan(
+                ForegroundColorSpan(ContextCompat.getColor(context, tone.foreground)),
+                0, firstLineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
-            card.strokeWidth = dp(1)
+            setSpan(
+                RelativeSizeSpan(1.1f),
+                0, firstLineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
         }
 
-        if (completed != null) {
+        if (completed != null || metric != null) {
             // Put today's progress inside the existing card.
             card.removeView(label)
 
@@ -147,7 +185,17 @@ internal class DemoViews(
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
-            progress(completed, body, goal)
+            metric?.let { value ->
+                val metricView = TextView(context).apply {
+                    setTextAppearance(R.style.AppBodyText)
+                    text = value
+                    textSize = 30f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(context, tone.foreground))
+                }
+                put(metricView, body, top = 12)
+            }
+            if (completed != null) progress(completed, body, goal)
 
             card.addView(
                 body,
@@ -174,6 +222,7 @@ internal class DemoViews(
         primary: Boolean = false,
         compact: Boolean = false,
         parent: LinearLayout = content,
+        tone: UiTone? = null,
         onClick: () -> Unit
     ): MaterialButton {
         val layout = if (primary) {
@@ -189,6 +238,20 @@ internal class DemoViews(
         ) as MaterialButton
 
         button.text = label
+
+        tone?.let {
+            fun colors(enabled: Int, disabled: Int) = ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(
+                    ContextCompat.getColor(context, disabled),
+                    ContextCompat.getColor(context, enabled)
+                )
+            )
+            button.setTextColor(colors(it.foreground, R.color.app_disabled_content))
+            button.backgroundTintList = colors(it.background, R.color.app_disabled_background)
+            button.strokeColor = colors(it.foreground, R.color.app_card_outline)
+            button.strokeWidth = dp(1)
+        }
 
         if (compact) {
             // Keep practice controls compact while preserving a 48 dp touch area.
