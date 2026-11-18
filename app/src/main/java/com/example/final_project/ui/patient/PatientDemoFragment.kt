@@ -8,6 +8,9 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.CalendarView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -21,6 +24,7 @@ import com.example.final_project.data.demo.DemoContent
 import com.example.final_project.data.model.UserRole
 import com.example.final_project.data.model.PracticeTimestamps
 import com.example.final_project.session.DemoSession
+import com.example.final_project.ui.clinician.ClinicianChartView
 import com.example.final_project.ui.common.DemoViews
 import com.example.final_project.ui.common.UiTone
 import com.example.final_project.ui.home.HomeActivity
@@ -46,6 +50,8 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
     // Live Supabase sessions converted to the existing display model for dates and summary cards.
     private var practiceRecords =
         emptyList<DemoContent.SessionRecord>()
+    // Lightweight dates and means keep the graph independent of the five detailed cards.
+    private var voiceHistory = emptyList<Pair<String, Double?>>()
 
     // Each date maps to practiced-phrase count and target-reaching phrase count.
     private var dailyCounts =
@@ -91,6 +97,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
 
         if (dataPatientId != user.id) {
             practiceRecords = emptyList()
+            voiceHistory = emptyList()
             dailyCounts = emptyMap()
             dataLoaded = false
             targetDbfs = null
@@ -109,7 +116,9 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                         .speechRepository
 
                 Log.d("PracticeProgress", "Loading sessions")
-                val sessions = repository.sessions(user.id)
+                val sessions = repository.sessions(user.id, count = 5)
+                val voiceLevels = repository.sessionVoiceLevels(user.id, count = 14)
+                val recentLevels = repository.sessionVoiceLevels(user.id, count = 7, validOnly = true)
 
                 Log.d("PracticeProgress", "Loading daily progress")
                 val progress = repository.dailyProgress(user.id)
@@ -130,13 +139,25 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                     val row = progress.getJSONObject(index)
                     row.getString("practice_date") to row.getInt("target_phrase_count")
                 }
-                val validLevels = (0 until sessions.length()).map { sessions.getJSONObject(it) }
+                val validLevels = (0 until recentLevels.length()).map { recentLevels.getJSONObject(it) }
                     .sortedByDescending { PracticeTimestamps.instant(it.getString("started_at")) }
                     .mapNotNull { row ->
                         if (row.isNull("mean_voice_level_dbfs")) null
                         else row.getDouble("mean_voice_level_dbfs").takeIf { it.isFinite() }
                     }.take(7)
                 recentAverageDbfs = if (validLevels.isEmpty()) null else validLevels.average()
+
+                // The server orders actual timestamps; reverse only for the left-to-right chart.
+                voiceHistory = List(voiceLevels.length()) { index ->
+                    val row = voiceLevels.getJSONObject(index)
+                    val zone = row.optString("zone_id")
+                        .takeIf { it.isNotBlank() && it != "null" } ?: ZoneId.systemDefault().id
+                    val date = row.optString("practice_date")
+                        .takeIf { it.isNotBlank() && it != "null" }
+                        ?: OffsetDateTime.parse(row.getString("started_at"))
+                            .atZoneSameInstant(ZoneId.of(zone)).toLocalDate().toString()
+                    date to row.optDouble("mean_voice_level_dbfs").takeIf { it.isFinite() }
+                }.reversed()
 
                 practiceRecords = List(
                     sessions.length()
@@ -196,12 +217,8 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                             else row.getDouble("target_dbfs"),
                         databaseId = row.getString("id")
                     )
-                }.sortedByDescending {
-                    it.date + "-" +
-                            it.hour.toString().padStart(2, '0') +
-                            "-" +
-                            it.minute.toString().padStart(2, '0')
                 }
+                // Keep server timestamp order, including sessions recorded in different time zones.
 
                 dailyCounts =
                     (0 until progress.length()).associate { index ->
@@ -225,6 +242,68 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 dataError = true
                 render()
             }
+        }
+    }
+
+    private fun renderVoiceHistory(ui: DemoViews) {
+        ui.text("Recent session means", size = 20f, heading = true)
+        if (!dataLoaded) {
+            ui.card("Voice-level history has not loaded yet.")
+            return
+        }
+        if (voiceHistory.isEmpty()) {
+            ui.card("Your recorded voice levels will appear here after practice.")
+            return
+        }
+        if (voiceHistory.none { it.second != null }) {
+            ui.card("No usable voice readings in the recent sessions.")
+            return
+        }
+
+        ui.text("Recorded voice level (dBFS)", color = R.color.app_primary)
+        ui.text(
+            "Latest ${voiceHistory.size} sessions, oldest to newest. Swipe across the graph to see more.",
+            size = 16f,
+            color = R.color.app_text_secondary
+        )
+        val samples = voiceHistory.map { (date, level) ->
+            ClinicianChartView.Sample(
+                DemoContent.dateLabel(date).substringBefore(",").replace(" ", "\n"),
+                level?.toFloat()
+            )
+        }
+        // Reuse the clinician chart, including its gaps for missing readings and target line.
+        val scroll = HorizontalScrollView(requireContext()).apply {
+            isFillViewport = true
+            isHorizontalScrollBarEnabled = true
+            addView(
+                ClinicianChartView(requireContext(), samples, reference = targetDbfs?.toFloat()).apply {
+                    // The chart includes more sessions than the cards, so expose every point to TalkBack.
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    contentDescription = "Recorded voice levels, oldest to newest. " +
+                            voiceHistory.mapIndexed { index, (date, level) ->
+                                "Session ${index + 1}, ${DemoContent.dateLabel(date)}: " +
+                                        (level?.let {
+                                            String.format(java.util.Locale.US, "%.1f dBFS", it)
+                                        } ?: "No reading")
+                            }.joinToString(". ")
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        ui.put(scroll)
+        ui.text("Session date", size = 16f, color = R.color.app_text_secondary)
+        targetDbfs?.let { target ->
+            ui.notice(
+                "Dashed amber line: current speaking target (" +
+                        String.format(java.util.Locale.US, "%.1f dBFS", target) +
+                        "). Each session keeps its original assigned target.",
+                UiTone.ATTENTION,
+                size = 16f
+            )
         }
     }
 
@@ -457,6 +536,7 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 )
 
                 ui.card(weekText(), tone = UiTone.INFO)
+                renderVoiceHistory(ui)
 
                 ui.text(
                     "Practice calendar",
@@ -498,12 +578,12 @@ class PatientDemoFragment : Fragment(R.layout.fragment_page) {
                 }
 
                 ui.text(
-                    "Recent practice",
+                    "Recent practice · latest 5 sessions",
                     size = 20f,
                     heading = true
                 )
 
-                val records = practiceRecords
+                val records = practiceRecords.take(5)
 
                 if (dataLoaded && records.isEmpty()) {
                     ui.card("No practice recorded")

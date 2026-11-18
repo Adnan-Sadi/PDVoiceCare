@@ -9,6 +9,7 @@ import com.example.final_project.data.model.SavedPracticeSession
 import com.example.final_project.data.model.SavedPracticeAttempt
 import com.example.final_project.data.model.DailyPracticeProgress
 import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import java.time.Instant
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -260,8 +261,10 @@ class SpeechPracticeRepository(
 
     suspend fun sessions(
         // Filter history by patient; server-side row policies still control who can read it.
-        patientId: String
+        patientId: String,
+        count: Int? = null
     ): JSONArray = withContext(Dispatchers.IO) {
+        require(count == null || count > 0)
         checkPatientAccess(patientId)
         JSONArray(
             client.from("practice_sessions").select(
@@ -275,6 +278,38 @@ class SpeechPracticeRepository(
                 filter {
                     eq("patient_id", patientId)
                 }
+                order("started_at", Order.DESCENDING)
+                order("id", Order.DESCENDING)
+                count?.let { limit(it.toLong()) }
+            }.data
+        )
+    }
+
+    // Read only the small history needed for the graph or the seven-reading average.
+    suspend fun sessionVoiceLevels(
+        patientId: String,
+        count: Int,
+        validOnly: Boolean = false
+    ): JSONArray = withContext(Dispatchers.IO) {
+        require(count > 0)
+        checkPatientAccess(patientId)
+        JSONArray(
+            client.from("practice_sessions").select(
+                columns = Columns.list(
+                    "started_at", "practice_date", "zone_id", "mean_voice_level_dbfs"
+                )
+            ) {
+                filter {
+                    eq("patient_id", patientId)
+                    if (validOnly) {
+                        // Filter missing/non-finite readings before limiting the average to seven.
+                        gte("mean_voice_level_dbfs", -Double.MAX_VALUE)
+                        lte("mean_voice_level_dbfs", Double.MAX_VALUE)
+                    }
+                }
+                order("started_at", Order.DESCENDING)
+                order("id", Order.DESCENDING)
+                limit(count.toLong())
             }.data
         )
     }

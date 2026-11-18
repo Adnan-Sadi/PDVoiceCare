@@ -10,6 +10,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.appcompat.widget.TooltipCompat
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.findNavController
@@ -23,6 +24,7 @@ import com.example.final_project.ui.common.DemoViews
 import com.example.final_project.ui.common.UiTone
 import com.example.final_project.ui.home.HomeActivity
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -139,17 +141,28 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         val ui = DemoViews(this, content)
         val state = model.state.value
 
+        view.findViewById<MaterialButton>(R.id.page_refresh).apply {
+            visibility = View.VISIBLE
+            isEnabled = !state.loading && !state.saving
+            contentDescription = if (screenId == R.id.clinician_goals) {
+                "Discard edits and reload"
+            } else {
+                "Refresh"
+            }
+            TooltipCompat.setTooltipText(this, contentDescription)
+            setOnClickListener {
+                fields.clear()
+                drafts.clear()
+                refresh()
+            }
+        }
+
         if (state.loading) {
             ui.text("Loading saved patient information…")
             return
         }
         state.error?.let { ui.notice(it, UiTone.ERROR) }
         state.message?.let { ui.notice(it, UiTone.SUCCESS) }
-        ui.action(if (screenId == R.id.clinician_goals) "Discard edits and reload" else "Refresh") {
-            fields.clear()
-            drafts.clear()
-            refresh()
-        }.isEnabled = !state.saving
 
         if (screenId == R.id.clinician_patients) {
             patients(ui, user)

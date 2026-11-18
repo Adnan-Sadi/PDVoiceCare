@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/page_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -14,10 +15,41 @@
         android:orientation="vertical"
         android:padding="20dp">
 
-        <TextView
-            android:id="@+id/page_title"
-            style="@style/AppPageTitle"
-            android:accessibilityHeading="true" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/page_title"
+                style="@style/AppPageTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:accessibilityHeading="true" />
+
+            <!-- Clinician screens reveal this action beside the title. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/page_refresh"
+                style="@style/AppSecondaryButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="12dp"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:padding="12dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:gravity="center"
+                android:visibility="gone"
+                app:cornerRadius="8dp"
+                app:icon="@drawable/ic_refresh"
+                app:iconSize="24dp"
+                app:iconPadding="0dp"
+                app:iconGravity="textStart"
+                app:iconTint="@color/button_secondary_text" />
+
+        </LinearLayout>
 
     </LinearLayout>
 
