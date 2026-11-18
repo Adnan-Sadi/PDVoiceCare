@@ -223,7 +223,8 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
         voiceHistory(ui, patient.id)
         practiceWeek(ui, patient.id)
         ui.text("Motion / tremor summary", size = 20f, heading = true)
-        motion(ui, null)
+        state.sessions.firstOrNull()?.let { ui.text("Latest session · ${stamp(it)}", size = 16f) }
+        motion(ui)
         ui.text("Session history", size = 20f, heading = true)
         if (state.sessions.isEmpty()) ui.card("No saved sessions yet.")
         state.sessions.forEach { sessionRow(ui, patient, it) }
@@ -305,13 +306,48 @@ class ClinicianDemoFragment : Fragment(R.layout.fragment_page) {
             )
         }
         ui.text("Motion / tremor result", size = 20f, heading = true)
-        motion(ui, null)
+        motion(ui)
     }
 
-    private fun motion(ui: DemoViews, record: DemoContent.SessionRecord?) {
-        ui.card(
-            "Demonstration only\nTremor analysis is not connected to recorded sessions yet.",
-            tone = UiTone.ATTENTION
+    private fun motion(ui: DemoViews) {
+        val state = model.state.value
+        state.tremorError?.let {
+            ui.notice(it, UiTone.ERROR, size = 16f)
+            return
+        }
+        val analysis = state.tremorAnalysis
+        val tone = when {
+            analysis == null || analysis.windows.isEmpty() -> UiTone.INFO
+            analysis.positiveWindows > 0 -> UiTone.ATTENTION
+            else -> UiTone.SUCCESS
+        }
+        ui.notice(analysis?.summary ?: "Insufficient data", tone)
+        if (analysis == null) {
+            ui.text("No motion analysis was saved for this session.", size = 16f)
+        } else {
+            ui.text(
+                "${analysis.positiveWindows} positive windows out of ${analysis.windows.size} analyzed",
+                size = 18f, color = tone.foreground
+            )
+            analysis.reason?.let { ui.text(it, size = 16f) }
+            if (analysis.windows.isNotEmpty()) {
+                val scroll = HorizontalScrollView(requireContext()).apply {
+                    isFillViewport = true
+                    addView(TremorChartView(requireContext(), analysis), FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ))
+                }
+                ui.put(scroll)
+                ui.text(
+                    "1 = possible tremor (highlighted) · 0 = not detected\n" +
+                            "Blank intervals were excluded or not analyzed. Time includes pauses.",
+                    size = 16f
+                )
+            }
+        }
+        ui.text(
+            "Experimental prototype · score ≥ 0.5.",
+            size = 16f, color = R.color.app_text_secondary
         )
     }
 

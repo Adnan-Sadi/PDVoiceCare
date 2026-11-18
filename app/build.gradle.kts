@@ -62,5 +62,11 @@ dependencies {
     // Webrtc VAD
     implementation(libs.android.vad.webrtc)
 
+    // Bundle CPU inference so tremor analysis also works on the first offline run.
+    implementation(libs.litert)
+    implementation(libs.jtransforms)
+    // Use a real JSON parser for asset/serialization tests on the JVM.
+    testImplementation(libs.json.test)
+
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }

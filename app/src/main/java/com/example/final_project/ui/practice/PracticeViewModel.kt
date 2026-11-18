@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.final_project.MHealthApplication
 import com.example.final_project.audio.PcmRecorder
+import com.example.final_project.motion.AccelerationRecording
+import com.example.final_project.motion.AccelerometerRecorder
+import com.example.final_project.motion.TremorAnalyzer
 import com.example.final_project.audio.SpeechMeasurement
 import com.example.final_project.audio.SpeechSettings
 import com.example.final_project.data.model.PracticeAttempt
@@ -16,6 +19,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +87,14 @@ class PracticeViewModel(
         (application as MHealthApplication).speechRepository
 
     private val recorder = PcmRecorder(application)
+    private val motionRecorder = AccelerometerRecorder(application)
+    private val tremorAnalyzer = TremorAnalyzer(application)
+    // Finish analysis and queue the result even if navigation destroys the practice ViewModel.
+    // This scope lasts only until the current completion job finishes; raw data stays in memory.
+    private val completionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var completionJob: Job? = null
+    private var cleared = false
+    private var finalMotion: AccelerationRecording? = null
 
     private val mutableState =
         MutableStateFlow(PracticeUiState())
@@ -266,6 +280,7 @@ class PracticeViewModel(
 
         sessionId = UUID.randomUUID().toString()
         startedAt = Instant.now().toString()
+        motionRecorder.begin(SystemClock.elapsedRealtimeNanos())
         zoneId = ZoneId.systemDefault().id
 
         practiceDate = LocalDate.now(
@@ -486,6 +501,7 @@ class PracticeViewModel(
         ) return
 
         cancelCapture()
+        motionRecorder.pause()
         stopClock()
 
         val phase = when {
@@ -523,6 +539,7 @@ class PracticeViewModel(
         )
 
         if (sessionId != null) {
+            motionRecorder.resume()
             activeSince = SystemClock.elapsedRealtime()
         }
 
@@ -574,11 +591,13 @@ class PracticeViewModel(
         if (state.value.phase == PracticePhase.SUMMARY) return
 
         cancelCapture()
+        motionRecorder.pause()
         stopClock()
 
         val plan = state.value.plan ?: return
 
         if (sessionId != null) {
+            finalMotion = motionRecorder.finish(SystemClock.elapsedRealtimeNanos())
             finalSession = PracticeSession(
                 id = requireNotNull(sessionId),
                 patientId = patientId,
@@ -620,12 +639,19 @@ class PracticeViewModel(
 
         mutableState.value = state.value.copy(
             saving = true,
-            saveMessage = "Saving practice…"
+            saveMessage = if (finalMotion != null) "Analyzing motion on this phone…" else "Saving practice…"
         )
 
-        viewModelScope.launch {
+        completionJob = completionScope.launch {
             try {
-                repository.save(session)
+                val analyzed = finalMotion?.let { capture ->
+                    session.copy(tremorAnalysis = tremorAnalyzer.analyze(capture))
+                } ?: session
+                finalSession = analyzed
+                // Release every raw sample before persistence; retries use the frozen analysis results.
+                finalMotion = null
+                mutableState.value = state.value.copy(saveMessage = "Saving practice…")
+                repository.save(analyzed)
 
                 mutableState.value = state.value.copy(
                     saving = false,
@@ -640,6 +666,12 @@ class PracticeViewModel(
                             "Tap Retry save. Pending saves on this phone are " +
                             "retried next time you open practice."
                 )
+            } finally {
+                if (cleared) {
+                    finalMotion = null
+                    tremorAnalyzer.close()
+                    completionScope.cancel()
+                }
             }
         }
     }
@@ -653,6 +685,7 @@ class PracticeViewModel(
         sessionId = null
         startedAt = null
         finalSession = null
+        finalMotion = null
         backgroundDbfs = null
         activeMs = 0L
         activeSince = null
@@ -698,5 +731,11 @@ class PracticeViewModel(
 
     override fun onCleared() {
         recorder.cancel()
+        motionRecorder.close()
+        cleared = true
+        if (completionJob?.isActive != true) {
+            tremorAnalyzer.close()
+            completionScope.cancel()
+        }
     }
 }

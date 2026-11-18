@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.final_project.MHealthApplication
+import com.example.final_project.data.model.TremorAnalysis
 import com.example.final_project.data.model.AppUser
 import com.example.final_project.data.model.PracticePlan
 import com.example.final_project.data.model.SavedPracticeSession
@@ -25,6 +26,8 @@ data class ClinicianUiState(
     val sessions: List<SavedPracticeSession> = emptyList(),
     val daily: List<DailyPracticeProgress> = emptyList(),
     val attempts: List<SavedPracticeAttempt> = emptyList(),
+    val tremorAnalysis: TremorAnalysis? = null,
+    val tremorError: String? = null,
     val error: String? = null,
     val message: String? = null
 )
@@ -58,13 +61,25 @@ class ClinicianViewModel(application: Application) : AndroidViewModel(applicatio
                         else records.firstOrNull { it.id == sessionId }
                     val attempts = if (selected == null) emptyList()
                         else app.speechRepository.savedAttempts(patientId, selected.id)
+                    // A missing migration/network error must not masquerade as a negative classification.
+                    var tremorError: String? = null
+                    val tremor = if (selected == null) null else try {
+                        app.speechRepository.savedTremorAnalysis(patientId, selected.id)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        tremorError = "Motion results could not be loaded. Check your connection and database setup, then refresh."
+                        null
+                    }
                     mutableState.value = ClinicianUiState(
                         loading = false,
                         patients = patients,
                         plan = plan.await(),
                         sessions = records,
                         daily = daily.await(),
-                        attempts = attempts
+                        attempts = attempts,
+                        tremorAnalysis = tremor,
+                        tremorError = tremorError
                     )
                 }
             } catch (exception: CancellationException) {

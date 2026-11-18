@@ -2,6 +2,8 @@ package com.example.final_project.data.repository
 
 import android.content.Context
 import android.util.AtomicFile
+import com.example.final_project.data.model.TremorAnalysis
+import com.example.final_project.data.model.TremorAnalysisJson
 import com.example.final_project.data.model.PracticePlan
 import com.example.final_project.data.model.PracticeSession
 import com.example.final_project.data.model.PracticeTimestamps
@@ -177,6 +179,24 @@ class SpeechPracticeRepository(
                 recognitionStatus = row.getString("recognition_status")
             )
         }.sortedWith(compareBy({ it.phraseIndex }, { it.number }))
+    }
+
+    suspend fun savedTremorAnalysis(
+        patientId: String,
+        sessionId: String
+    ): TremorAnalysis? = withContext(Dispatchers.IO) {
+        checkPatientAccess(patientId)
+        // The same patient/session pair and RLS protect motion results as protect speech attempts.
+        val rows = JSONArray(client.from("practice_tremor_results").select(
+            columns = Columns.list("analysis")
+        ) {
+            filter {
+                eq("patient_id", patientId)
+                eq("session_id", sessionId)
+            }
+        }.data)
+        if (rows.length() == 0) null
+        else TremorAnalysisJson.decode(rows.getJSONObject(0).getJSONObject("analysis"))
     }
 
     suspend fun savedDailyProgress(patientId: String): List<DailyPracticeProgress> {
@@ -359,9 +379,9 @@ class SpeechPracticeRepository(
             }
         }
 
-        // p_session must match the argument name of the Supabase save_vocal_practice function.
+        // The wrapper saves speech and motion atomically; older queued sessions keep their original RPC.
         client.postgrest.rpc(
-            "save_vocal_practice",
+            if (payload.has("tremor_analysis")) "save_vocal_practice_with_tremor" else "save_vocal_practice",
             buildJsonObject {
                 put(
                     "p_session",
@@ -422,6 +442,9 @@ class SpeechPracticeRepository(
             .put("background_dbfs", session.backgroundDbfs)
             .put("cutoff_dbfs", session.cutoffDbfs)
             .put("input_info", inputInfo)
+            .apply {
+                session.tremorAnalysis?.let { put("tremor_analysis", TremorAnalysisJson.encode(it)) }
+            }
             .put(
                 "practiced_phrases",
                 session.practicedPhrases

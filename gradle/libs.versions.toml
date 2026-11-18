@@ -14,6 +14,9 @@ supabase = "3.2.6"
 ktor = "3.3.1"
 desugar = "2.1.5"
 webrtcVad = "2.0.10"
+litert = "2.3.0"
+jtransforms = "3.1"
+jsonTest = "20240303"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -36,6 +39,10 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
 androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
 android-vad-webrtc = { module = "com.github.gkonovalov.android-vad:webrtc", version.ref = "webrtcVad" }
+
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+jtransforms = { module = "com.github.wendykierp:JTransforms", version.ref = "jtransforms" }
+json-test = { module = "org.json:json", version.ref = "jsonTest" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -97,7 +97,9 @@ data class PracticeSession(
     val attempts: List<PracticeAttempt>,
     // True when the user reaches the end of the assigned phrase list.
     // The daily goal still depends on how many phrases have usable readings.
-    val completed: Boolean
+    val completed: Boolean,
+    // Offline motion classification only; raw acceleration is never part of a saved session.
+    val tremorAnalysis: TremorAnalysis? = null
 ) {
     // Count a phrase once when at least one of its attempts has a usable reading.
     val practicedPhrases: Int
