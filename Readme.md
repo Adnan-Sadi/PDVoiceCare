@@ -19,17 +19,19 @@ Levels are measured on the phone in **dBFS**, relative to digital full scale. Th
 - Automatic recording cancellation when the practice screen pauses or leaves the foreground.
 - Session summaries, saved attempt results, daily totals, patient history/calendar views, and a direct return to Home.
 - Private pending-save files that can be retried after an upload fails.
+- Offline accelerometer-based tremor classification after vocal practice, using the bundled LiteRT model.
+- Clinician motion summaries, positive-window counts, and a session-time classification chart that leaves excluded intervals blank.
 
-Clinician overviews, session history, phrase attempts, charts, and plan editing use Supabase. Both roles can see the average of the latest seven valid session means. Add patient uses the authenticated `create-patient` Edge Function and the existing first-login password-change flow. Tremor results and clinician-feedback notes remain demonstration content.
+Clinician overviews, session history, phrase attempts, charts, and plan editing use Supabase. Both roles can see the average of the latest seven valid session means. Add patient uses the authenticated `create-patient` Edge Function and the existing first-login password-change flow. Tremor results use the recorded session's offline analysis. Clinician-feedback notes remain demonstration content.
 
 ## Requirements
 
-- Android Studio compatible with the project's Android Gradle Plugin `9.5.0`.
+- Android Studio compatible with the project's Android Gradle Plugin `9.5.0`. The root build config selects Kotlin `2.4.0` to match bundled LiteRT `2.3.0` metadata.
 - Android SDK Platform `37`; the app's minimum Android version is API `24`.
 - A configured Gradle JDK. The repository's `gradle/gradle-daemon-jvm.properties` requests Java `25` for the Gradle daemon. Java source compatibility is set separately to Java `11`.
 - Internet access for dependency downloads, Supabase sign-in/session refresh, profile and plan loading, history refresh, and cloud saves. Saved sign-in does not provide an offline database cache.
 - A provisioned Supabase project with the schema, policies, view, and RPC described in [the database setup guide](CodebaseGuide.md#database-setup).
-- A physical Android handset for microphone testing.
+- A physical Android handset with a microphone and accelerometer for recording and hardware-rate testing.
 
 Practice does not require an ASR service or a downloaded speech-recognition model. Read-aloud requires an installed offline English TTS voice.
 
@@ -53,6 +55,7 @@ For an existing database, run these files in the Supabase SQL Editor, in order:
 
 1. [Dynamic clinician plans migration](supabase/migrations/202611150001_dynamic_clinician.sql).
 2. [Server-only patient provisioning migration](supabase/migrations/202611150002_patient_provisioning.sql).
+3. [Offline tremor analysis migration](supabase/migrations/202611180001_tremor_analysis.sql).
 
 For a new project, first create the baseline schema from CodebaseGuide.md, then apply these migrations. Existing five-phrase plans and queued session payloads remain supported.
 
@@ -79,6 +82,41 @@ The room check uses the median quiet level plus a 10 dB suitability margin; that
 
 If saving fails, keep the summary open and use **Retry save**. Pending files on this phone are also retried when practice is opened again for the same account. A successful cloud save is shown as **Practice saved.**
 
+## Offline tremor analysis
+
+Motion recording begins at **Begin practice**, after microphone setup. The app requests raw `TYPE_ACCELEROMETER` samples at 100 Hz, preserving X/Y/Z in m/s² and sensor timestamps. Actual delivery is device-dependent. Pauses and gaps over 0.1 seconds split the recording into separate continuous stretches.
+
+After practice, a background worker resamples onto an exact 100 Hz timeline, applies anti-alias filtering when downsampling, and applies the exported 513-tap centered high-pass FIR independently to each axis. It excludes five seconds at each end of each stretch and analyzes only complete, nonoverlapping five-second windows. Short stretches may therefore show **Insufficient data**.
+
+Each window produces nine overlapping FFT feature frames, standardized with the exported statistics, for the bundled CPU LiteRT model. Its output already includes sigmoid; scores are used unchanged. The experimental positive threshold is `score >= 0.5`. This threshold has not been validated against individually annotated tremor windows.
+
+**Keep all three files in `app/src/main/assets`:**
+
+- `tremor_gru.tflite`: the trained model.
+- `tremor_preprocessing.json`: feature order, means, standard deviations, and model input settings.
+- `phone_preprocessing_settings.json`: exported filter coefficients, trimming/window settings, and threshold.
+
+The model alone is insufficient: both JSON files are loaded at runtime. Only analysis status and each window's session-relative start/end time, score, and classification are saved; raw acceleration stays in memory and is discarded. The existing pending-save queue saves speech and motion results together through `save_vocal_practice_with_tremor`. Older queued sessions still use the original speech RPC.
+
+The clinician overview shows the latest session's result; session details show the selected session's result. Any positive window produces **Possible tremor detected**; otherwise analyzed windows produce **No tremor detected in analyzed data.** The step chart highlights positive intervals and leaves trimmed edges, gaps, pauses, and incomplete windows blank. Its elapsed timeline includes pauses, unlike the session's active-practice duration. Missing or unusable recordings show **Insufficient data**, and load failures are shown separately.
+
+## Debug-only validation page
+
+Select the **debug** build variant in Android Studio and install/run the app. Open the additional **PDVoiceCare Debug Lab** launcher icon on the handset. Alternatively, create an Android App run configuration for module `app`, choose **Specified Activity**, and enter `com.example.final_project.debug.DebugLabActivity`.
+
+The lab's activity, manifest entry, and helpers live entirely under `app/src/debug` and are excluded from release APKs. It reuses the production audio/accelerometer code and does not obtain a repository, sign in, or contact Supabase. For timing measurements, use **Run** without an attached debugger; breakpoints and debugger overhead can distort results. Android Studio's **Debug** action is still available when investigating code.
+
+| Test | How to use it | What is measured |
+| --- | --- | --- |
+| Sensor rate | Tap **Record accelerometer for 60 seconds** and keep the page visible. | Raw sensor timestamps: first-to-last mean Hz, samples divided by capture duration, interval median/p95/max, gaps over 100 ms, invalid/order errors, and every one-second count. The requirement is now **100 Hz**, not 80 Hz; the production recorder requests 100 Hz. |
+| Audio computation | Tap **Record microphone and benchmark**, speak a few phrases, and tap **Stop** (30-second maximum). | After capture, replays each 20 ms frame through the existing dBFS and VAD functions. Reports median/p95/max computation time, frames over the editable budget, VAD initialization time, and final scoring time. |
+
+The sensor test checks average rate and continuity separately; a good average does not establish perfectly uniform sampling. Early stop, backgrounding, or rotation marks the one-minute test incomplete. No interpolation or model output is used to claim a sensor rate.
+
+The audio timing test is a **DSP replay benchmark**, not a measurement of microphone-to-screen feedback latency. It excludes microphone waiting, PCM decoding, UI work, and file export; the first processed frame is included. The initial 20 ms budget is the audio frame duration, not an asserted proposal acceptance threshold. Set the budget to the value required by your evaluation plan.
+
+Separate export buttons save the microphone recording as **WAV**, raw acceleration as **CSV**, every audio frame's timing as **CSV**. Android's file picker lets you choose Downloads or another destination without broad storage permission. Raw recordings remain only in memory until exported; **Clear recordings and results from memory** removes the in-memory copies, and closing the lab releases them. Already exported files remain where you saved them. Nothing from this page is queued or uploaded to Supabase.
+
 ## Build and tests
 
 From the project root, with Java configured for the terminal:
@@ -90,9 +128,9 @@ From the project root, with Java configured for the terminal:
 
 On Windows, use `gradlew.bat`. You can also build and run the test classes through Android Studio.
 
-Unit tests cover RMS, constant-offset removal, amplitude differences, the configured room-check boundary, minimum usable duration, unrounded scoring, VAD-based frame selection from supplied decisions, legacy word-matching helpers, speech-level-only outcomes, and phrase summary counts. Older level-gate scoring tests remain as reference coverage. The existing instrumented test can be run on a device with `:app:connectedDebugAndroidTest`; it currently checks the app context.
+Unit tests cover RMS, constant-offset removal, amplitude differences, the configured room-check boundary, minimum usable duration, unrounded scoring, VAD-based frame selection from supplied decisions, legacy word-matching helpers, speech-level-only outcomes, and phrase summary counts. Older level-gate scoring tests remain as reference coverage. Tremor tests additionally cover the bundled model's input/output metadata, exported settings, timestamp resampling, anti-alias filtering, gap splitting, trimming, FFT band endpoints, normalization, and threshold boundaries. `TremorRuntimeTest` runs the bundled CPU model and full preprocessing pipeline on an Android device; these checks do not establish clinical accuracy.
 
-Local scoring tests do not run the native VAD model or validate microphone input, session restoration, or live Supabase saves. Use the handset checks below for those paths.
+Debug-only unit tests under `src/testDebug` cover WAV export and raw sensor-rate statistics. `DebugLabRuntimeTest` exercises native VAD/dBFS timing on synthetic audio and opens the isolated debug page. Local scoring tests do not run the native VAD model or validate microphone input, session restoration, or live Supabase saves. Use the handset checks below for those paths.
 
 ## Handset checks
 

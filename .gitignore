@@ -35,3 +35,4 @@ google-services.json
 
 # removing the proposal file from repo
 HIT_435_proposal.pdf
+/app/src/main/assets/voice_level_test

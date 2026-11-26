@@ -67,9 +67,9 @@ class AccelerometerRecorder(context: Context) : AutoCloseable {
         }
         listener = callback
         try {
-            // Request 200 Hz (5,000 microseconds), above the required 100 Hz, with no batching.
+            // Request 100 Hz (10,000 microseconds), matching the model's sample rate, with no batching.
             // Android may deliver a different rate; analysis uses sensor timestamps, not this request.
-            if (!manager.registerListener(callback, sensor, 5_000, 0, handler)) {
+            if (!manager.registerListener(callback, sensor, 10_000, 0, handler)) {
                 failure = "Accelerometer recording could not be started."
                 pause()
             }

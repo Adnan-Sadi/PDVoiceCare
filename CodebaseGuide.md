@@ -4,7 +4,7 @@ This guide describes the current Android code and its Supabase contract. Start w
 
 ## Dynamic clinician integration
 
-Apply `supabase/migrations/202611150001_dynamic_clinician.sql` and then `202611150002_patient_provisioning.sql` to an existing database. The SQL later in this guide is the **baseline for a new database**; apply these migrations afterward rather than rerunning baseline creation against an existing project. Deployment steps are in Readme.md.
+Apply `supabase/migrations/202611150001_dynamic_clinician.sql`, then `202611150002_patient_provisioning.sql`, then `202611180001_tremor_analysis.sql` to an existing database. The SQL later in this guide is the **baseline for a new database**; apply these migrations afterward rather than rerunning baseline creation against an existing project. Deployment steps are in Readme.md.
 
 Clinician overview/history, session details, and goal editing now read Supabase data. `ClinicianViewModel` retains loads and plan saves across rotation. Plans contain 1–20 distinct phrases (at most 500 characters each), with a matching daily quota and clinician-assigned target. Optimistic concurrency uses `practice_plans.updated_at`. Existing session targets and `plan_phrases` provide historical snapshots. A day's quota is established by its first saved session and does not change when its current plan is edited.
 
@@ -12,7 +12,7 @@ Clinician overview/history, session details, and goal editing now read Supabase 
 
 `AddPatientFragment` and `AddPatientViewModel` call the same project's `create-patient` Edge Function. The function verifies the Auth token, requires a clinician profile, and derives patient assignment from that verified account. Server-only provisioning helpers create profile/plan/request records transactionally and allow safe retries after an uncertain Auth response. Temporary passwords are not persisted by the screen. Keep both platform JWT verification and handler authorization enabled.
 
-Tremor summaries and feedback previews remain labelled demonstration content.
+Tremor summaries now show saved offline classifications for the latest/selected session. Feedback previews remain demonstration content. Shared semantic colors distinguish metrics, targets, notices, and actions in light and dark themes. Clinician refresh is an icon beside the page heading. Patient progress shows recorded voice-level history and limits detailed recent-session cards to the latest five.
 
 ## Project map
 
@@ -27,7 +27,7 @@ final_project/
 │   └── src/
 │       ├── main/
 │       │   ├── AndroidManifest.xml
-│       │   ├── assets/users.json
+│       │   ├── assets/  # tremor model and both required preprocessing JSON files
 │       │   ├── java/com/example/final_project/
 │       │   │   ├── MHealthApplication.kt
 │       │   │   ├── audio/
@@ -36,6 +36,7 @@ final_project/
 │       │   │   │   ├── model/
 │       │   │   │   ├── remote/
 │       │   │   │   └── repository/
+│       │   │   ├── motion/
 │       │   │   ├── navigation/
 │       │   │   ├── session/
 │       │   │   └── ui/
@@ -53,6 +54,8 @@ final_project/
 │       │       ├── drawable/
 │       │       ├── values/
 │       │       └── values-night/
+│       ├── debug/  # isolated debug activity, manifest and recording/benchmark helpers
+│       ├── testDebug/  # unit tests for the debug-only helpers
 │       ├── test/java/com/example/final_project/
 │       └── androidTest/java/com/example/final_project/
 └── gradle/
@@ -249,6 +252,42 @@ Changing the room margin affects the room check rather than the speech-frame med
 
 Set the patient's target and phrase list in the clinician's Edit practice goals screen. The SQL defaults and Kotlin reference phrases are separate copies; a loaded plan is authoritative. After applying the dynamic clinician migration, plans support 1–20 distinct phrases and at most three attempts per phrase.
 
+## Offline motion classification
+
+| File | Responsibility |
+| --- | --- |
+| [AccelerometerRecorder.kt](app/src/main/java/com/example/final_project/motion/AccelerometerRecorder.kt) | Requests raw `TYPE_ACCELEROMETER` at 100 Hz (10,000 μs), with a dedicated callback thread. Copies unmodified X/Y/Z in m/s² with monotonic sensor timestamps. Pauses invalidate stale callbacks and start a new continuous segment. |
+| [TremorSettings.kt](app/src/main/java/com/example/final_project/motion/TremorSettings.kt) | Reads and validates the exported preprocessing contract. Both JSON assets are required at runtime. |
+| [TremorProcessor.kt](app/src/main/java/com/example/final_project/motion/TremorProcessor.kt) | Pure timestamp handling, resampling, filtering, windowing and FFT feature extraction; accepts a predictor callback. |
+| [TremorAnalyzer.kt](app/src/main/java/com/example/final_project/motion/TremorAnalyzer.kt) | Runs preprocessing and bundled LiteRT CPU inference on one worker thread. Creates, warms, reuses and closes model buffers on that thread. No model download or Play services initialization is needed. |
+| [TremorAnalysis.kt](app/src/main/java/com/example/final_project/data/model/TremorAnalysis.kt) | Validated analysis/window models and JSON encoding. A score is preserved unchanged; classification is `score >= 0.5`. |
+| [TremorChartView.kt](app/src/main/java/com/example/final_project/ui/clinician/TremorChartView.kt) | Binary step chart with positive intervals highlighted, elapsed session time on X, and 0/1 classification on Y. Adjacent windows connect; excluded intervals remain blank. |
+
+### Asset contract and numerical pipeline
+
+Keep `tremor_gru.tflite`, `tremor_preprocessing.json`, and `phone_preprocessing_settings.json` together in `app/src/main/assets`. The model JSON supplies feature order/means/standard deviations and input dimensions; the phone JSON supplies the exact 513-tap FIR and window/trim settings. Deleting either JSON prevents analysis. Bundled LiteRT is `2.3.0`, JTransforms is `3.1`, and the root Gradle build selects Kotlin `2.4.0` for LiteRT's metadata compatibility.
+
+1. Anchor elapsed motion time to `SystemClock.elapsedRealtimeNanos()` at Begin practice. Use sensor timestamps rather than assuming the requested rate was delivered.
+2. Split on pauses, invalid or non-increasing events, and gaps **greater than 0.1 seconds**. Never interpolate across these boundaries.
+3. Align each segment to the session's exact 100 Hz grid. For faster native delivery, regularize jitter at the measured median native interval and apply a centered Blackman-windowed low-pass before downsampling (45 Hz cutoff, approximately 10 Hz transition). Linear interpolation uses the original timestamps.
+4. Apply the exported **513-tap high-pass FIR** to each entire continuous axis with centered, single-pass convolution. This is neither causal filtering nor forward/backward filtering.
+5. Remove 500 samples at each end. Keep only complete, nonoverlapping 500-sample windows. Approximately 15 seconds of uninterrupted samples are needed for the first five-second analysis window; partial tails are excluded.
+6. For each window, take nine 100-sample frames starting at 0, 50, …, 400. Subtract each axis's own frame mean. JTransforms performs an **unnormalized 100-point FFT**, without tapering or zero-padding.
+7. Combine powers as `P[k] = (2 / 10000) × Σaxes(re[k]² + im[k]²)`. At these settings, bin k is k Hz. Features, in order, are `log1p(sum(P[1..2]))`, `log1p(sum(P[3..7]))`, `log1p(sum(P[8..12]))`, `log1p(sum(P[13..20]))`, and `max(P[3..7]) / (sum(P[1..20]) + 1e-12)`; both endpoints are included.
+8. Standardize each feature with the saved mean/std and write frame-major float32 input shaped `[1, 9, 5]`. Run every window independently. The exported model already includes sigmoid; do not apply another sigmoid or participant-level pooling.
+
+The experimental threshold has not been validated against individually annotated tremor windows. The feature does not estimate tremor frequency, RMS or severity.
+
+### Lifecycle, result storage and clinician display
+
+Motion capture covers active practice, including the intervals between phrases, and stops on pause or loss of the practice screen. Setup audio is excluded. On finish, `PracticeViewModel` freezes the speech session, processes the in-memory motion capture, then releases raw samples before queuing the combined result. A bounded completion scope allows analysis/save to finish if navigation destroys the ViewModel while the process stays alive. Process death cannot recover an unfinished raw capture.
+
+`TremorAnalysisJson` records pipeline version, model name, threshold, status, elapsed milliseconds, optional reason, and windows containing `start_ms`, `end_ms`, `score`, and binary `classification`. Intervals are half-open and exactly 5,000 ms long. Motion elapsed time includes pauses; the existing speech `duration_seconds` excludes them. Raw accelerometer samples never enter production session payloads or pending files.
+
+The migration creates `practice_tremor_results` with patient/session ownership checks and session-based read visibility. The `security invoker` wrapper calls the existing speech save function, then inserts motion results atomically. Both speech and motion use the same stable payload fingerprint and retry queue. The original RPC remains available for legacy queued sessions without a `tremor_analysis` key.
+
+The latest-session overview and selected-session detail use the same saved result. Any positive window shows **Possible tremor detected**; all-negative analyzed windows show **No tremor detected in analyzed data.** The UI shows positive/total windows and an experimental threshold label. No complete analyzed windows, unavailable sensors, failed inference, and old sessions without motion results show **Insufficient data** with context. Database load errors are displayed separately, never as negative classifications.
+
 ## Results, persistence, and daily totals
 
 A session counts each phrase index once when any attempt has a usable reading. A target is counted once when any attempt reaches its saved level target. A words warning can coexist with a reached level target; the numerical target count uses level only.
@@ -268,7 +307,10 @@ The daily view counts distinct phrase **text** across saved sessions for the sto
 | `practice_sessions` | Session UUID, times, active duration, target/background/cutoff/input snapshot, status, and aggregates. |
 | `practice_attempts` | Every finalized attempt: phrase/index/number/time, reading or NULL, target, frame data, optional transcript, and outcome. |
 | `practice_daily_progress` | RLS-aware view for daily practiced/reached totals across sessions. |
-| `save_vocal_practice(p_session jsonb)` | Transaction that stores the day goal, session, and all finalized attempts together. |
+| `save_vocal_practice(p_session jsonb)` | Original transaction for the day goal, speech session and finalized attempts; still used for older queued payloads. |
+| `practice_tremor_results` | One immutable analysis JSON snapshot per session, with owner ID; stores no raw acceleration. |
+| `valid_tremor_analysis(a jsonb)` | Validates pipeline metadata, five-second ordered/nonoverlapping intervals, score ranges and threshold-consistent classifications. |
+| `save_vocal_practice_with_tremor(p_session jsonb)` | Calls the original speech RPC and inserts motion results in the same transaction, preserving authorization and retry fingerprints. |
 
 Kotlin phrase indices start at zero; database `phrase_index` values start at one. Attempt numbers start at one in both places. dBFS values are stored as numeric values without display rounding. A missing level is JSON/database `NULL`, never `0`: zero dBFS means digital full scale.
 
@@ -282,10 +324,11 @@ VAD masks fit inside the existing `input_info` JSONB column, so this update does
 
 ```mermaid
 flowchart LR
-    A[Final PracticeSession] --> B[Build stable JSON payload]
+    A[Finished practice] --> T[Offline tremor analysis on worker]
+    T --> B[Freeze speech and analysis JSON payload]
     B --> C[AtomicFile in private pending_practice directory]
-    C --> D[RPC save_vocal_practice]
-    D --> E[Transaction: goal, session, attempts]
+    C --> D[RPC save_vocal_practice_with_tremor]
+    D --> E[Transaction: goal, session, attempts, motion results]
     E --> F[Delete local pending file after success]
     D --> G[On failure, keep file for retry]
     G --> D
@@ -301,21 +344,44 @@ Saved Auth sessions and pending result files are the current persistent local st
 
 The RPC uses `security invoker` and relies on the caller's RLS permissions. Results are calculated on the phone; the SQL checks ownership, payload consistency, and summary counts. It is not independent verification of the original audio.
 
+## Debug-only validation harness
+
+All implementation lives under `app/src/debug`; the release source set contains no debug activity or launcher. See [Readme.md](Readme.md#debug-only-validation-page) for launch and test instructions. The debug activity is an explicit launcher entry that accepts no external commands or data; microphone capture/export require user actions. It uses the existing application for appearance only and never initializes its lazy Supabase repositories.
+
+| Debug file | Role |
+| --- | --- |
+| [DebugLabActivity.kt](app/src/debug/java/com/example/final_project/debug/DebugLabActivity.kt) | Separate scrollable test page, runtime microphone permission/rationale/settings handling, system-bar/IME insets, and user-selected file destinations through `CreateDocument`. |
+| [DebugLabViewModel.kt](app/src/debug/java/com/example/final_project/debug/DebugLabViewModel.kt) | Serializes test/export operations, retains results/form values across rotation, coordinates existing recorders, and owns temporary raw buffers. No production session state or database operations are used. |
+| [DebugAudioAnalysis.kt](app/src/debug/java/com/example/final_project/debug/DebugAudioAnalysis.kt) | Reuses `SpeechMeasurement.frameDbfs`, `SpeechDetector.isSpeech`, and `scoreSpeech`; measures computation with a monotonic nanosecond clock. Reports per-frame processing timings for recorded microphone audio. |
+| [DebugWav.kt](app/src/debug/java/com/example/final_project/debug/DebugWav.kt) | Writes recorded mono PCM16 as WAV without normalization or resampling. |
+| [SensorRateReport.kt](app/src/debug/java/com/example/final_project/debug/SensorRateReport.kt) | Raw timestamp rate, interval distribution, ordering/finite-value checks, per-second counts, and capture-boundary/internal gaps. It never uses the 100 Hz resampler to claim hardware delivery. |
+
+**Sensor test:** records for exactly 60 monotonic seconds with the same 100 Hz request used in practice. Samples outside the capture interval are excluded. First-to-last Hz is `(N - 1) / sensorSpanSeconds`; whole-capture coverage is `N / captureSeconds`. Passing requires both to be at least **100 Hz**, a completed minute, no invalid/non-increasing samples, and no internal/startup/trailing gap over 100 ms. Every one-second count remains visible. Leaving the foreground or rotating stops the test and marks it incomplete; high rates from a short burst cannot hide missing coverage.
+
+**Audio timing:** `PcmRecorder.capture(keepPcm = true)` records microphone PCM using production source/rate/effect selection. The debug harness then replays complete 20 ms frames through the production DSP functions. Each timer wraps only dBFS calculation plus VAD, after PCM decoding and before collecting results. The first frame is included; VAD creation and final aggregate scoring are measured separately. UI shows median/p95/max and an editable per-frame budget (initially 20 ms), with every frame available in CSV. These numbers do **not** measure microphone buffering, rendering, or end-to-end live feedback latency, and the default budget is not a verified proposal criterion.
+
+**Exports and cleanup:** WAV preserves recorded mono PCM16 without normalization. Sensor CSV contains raw nanosecond timestamp, elapsed seconds, X/Y/Z in m/s² and segment ID. Timing CSV contains frame index/start/end, dBFS, VAD decision and DSP nanoseconds/milliseconds. `CreateDocument` grants access only to the chosen destination; no storage permission or FileProvider is needed. Export/analysis runs off the main thread. Recordings stay in memory until cleared or the ViewModel closes; previously exported files are managed by the user. None are sent to the practice repository or pending-save queue.
+
+Debug unit tests live under `app/src/testDebug`, keeping their references to debug-only types out of release unit tests. `DebugLabRuntimeTest` uses synthetic audio and the native detector on Android, plus a launcher smoke test. Microphone behavior, a full physical-device minute and proposal-specific thresholds still need on-device evaluation.
+
 ## Tests and debugging
 
-Local tests are physically under `app/src/test/java/com/example/final_project`:
+Production local tests are under `app/src/test/java/com/example/final_project`; debug-only tests are under `app/src/testDebug/java/com/example/final_project/debug`:
 
 - [SpeechMeasurementTest.kt](app/src/test/java/com/example/final_project/SpeechMeasurementTest.kt): synthetic levels, DC offset, soft/strong differences, legacy cutoff scoring, duration, unrounded comparisons, and VAD-mask scoring. The room boundary is calculated from `noiseMarginDb` rather than hardcoded to an older margin. VAD tests check exclusion of non-speech frames, preservation of a soft speech level, and the 200 ms minimum using supplied decisions.
 - [PracticeSessionTest.kt](app/src/test/java/com/example/final_project/PracticeSessionTest.kt): distinct phrase counts, legacy contraction matching, and speech-level-only outcomes including the exact target boundary.
+- `PracticePlanTest`: dynamic phrase validation and history statistics.
+- `TremorAssetTest` and `TremorProcessorTest`: model tensor metadata, JSON contract, exact FFT bands/normalization, anti-alias behavior, timestamps/gaps, centered FIR, trimming and result serialization/thresholds.
+- `DebugLabTest`: WAV export header validation, 100 Hz versus 80 Hz, incomplete minutes, sensor boundary stalls and invalid/order checks.
 
-These two files currently declare package `com.example.final_project.audio` even though their directory is the test source root package. The declaration is what determines the test class's fully qualified name. The existing instrumented test under `app/src/androidTest` checks the app context.
+These two files currently declare package `com.example.final_project.audio` even though their directory is the test source root package. The declaration is what determines the test class's fully qualified name. Instrumented tests under `app/src/androidTest` also cover timestamp handling, bundled CPU tremor inference/preprocessing, and the debug lab's native audio path and launcher.
 
 Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` from the root, or use Android Studio. Unit tests supply VAD decisions; they do not execute the native detector or verify saved-session restoration or live Supabase behavior. Build/run success alone does not establish that the unit-test task passed. Check that task's report after running the combined command.
 
 | Symptom | First places to check |
 | --- | --- |
 | Auth succeeds but login fails | Matching `profiles.id`, uppercase role, readable RLS policy, then `SupabaseUserRepository.authenticate`. |
-| Practice plan will not load | Current account UUID, one `practice_plans` row, five nonblank phrases, goal 5, target range, and network access. |
+| Practice plan will not load | Current account UUID, one `practice_plans` row, 1–20 distinct nonblank phrases, matching goal, target range, migrations, and network access. |
 | Room check says too noisy | Phone placement/background and `backgroundDbfs + noiseMarginDb` compared with the plan target. Repeat setup in a quieter room. |
 | Silence/no usable reading | Microphone permission, device privacy switch, selected input, and retained duration. A `null` level is intentional when insufficient. |
 | Meter moves but final level differs | Meter includes recent raw frames; the score is the median of VAD-selected speech frames. |
@@ -330,7 +396,9 @@ Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` from the root, or use 
 | Save fails | RPC name/`p_session` parameter, attempt columns, RLS/grants, matching account, and pending-file payload. |
 | “Session ID already exists with different data” | A retry used different data for the same UUID. Keep a finalized payload fixed; investigate rather than generating duplicates. |
 | Dashboard totals do not change | Save acknowledgement, `practice_daily_progress` visibility, stored local practice date, and duplicate phrase text. |
-| Clinician charts/feedback look static | Those screens still use fixtures; patient practice saving does not currently populate them. |
+| Clinician charts or motion results do not update | Refresh the selected patient's saved sessions; verify the motion migration and successful session upload. Feedback notes still use demo content. |
+| Tremor result says Insufficient data | Both JSON assets and model must be present; each continuous stretch needs enough data for two five-second edge trims plus a complete five-second window. Check sensor availability, pauses, gaps, and analysis reason. |
+| Motion results fail to load/save | Apply `202611180001_tremor_analysis.sql`; verify RLS access and `save_vocal_practice_with_tremor`. A network/schema error is not a negative tremor result. |
 | Assignment changes do not appear | Refresh the profile cache through another sign-in or cold-start restoration. Ordinary background/foreground transitions keep the in-memory profile. |
 | Gradle cannot find the requested Java version | Gradle daemon/toolchain settings and `gradle-daemon-jvm.properties`; source Java 11 is a separate setting. |
 
@@ -340,6 +408,8 @@ For logs, filter by these app-specific tags:
 | --- | --- |
 | `PracticeProgress` | Which read started: sessions, daily progress, plan, or parsing; exceptions include the actual failed refresh. |
 | `PracticeAudio` | Requested source, sample rate, and routed input type after capture starts. Source `6` is `VOICE_RECOGNITION`; input type `15` is a built-in microphone. These settings alone do not prove absence of device processing. |
+| `TremorAnalysis` | Offline preprocessing/runtime failures; raw acceleration is not logged. |
+| `DebugLabTiming` | Debug-only audio benchmark summary and recorder settings; per-frame timings are exported separately as CSV. |
 | `PracticeASR` | Legacy recognizer diagnostics only; not emitted by current practice. Preconditions, installed models, pipe-write status, result/segment counts, transcript character count, provider errors, timeout, and cancellation. Transcript contents are not printed by these diagnostic statements. |
 
 On the handset, check saved sign-in after closing/reopening, explicit logout, lock/unlock, comfortable/soft/silent recordings, non-speech sounds, read-aloud while paused, return to Home after saving, immediate level-based retry/continue, and pending-save retry after disconnecting the network.
@@ -350,7 +420,7 @@ When changing code, keep DSP in `audio`, session transitions in the ViewModel, A
 
 The app does not run schema migrations automatically. This section is reference SQL for rebuilding the backend in a **new Supabase project**; it is not an automatically applied migration or a live-database verification.
 
-The saved-login, timestamp, navigation, and VAD updates use the existing schema below. VAD settings and per-attempt masks are stored in `practice_sessions.input_info`, so an already configured backend does not need these creation statements rerun for the recent Android changes.
+The saved-login, timestamp, navigation, and VAD updates use the existing schema below. The later tremor feature additionally requires `202611180001_tremor_analysis.sql` after the two clinician migrations. VAD settings and per-attempt masks are stored in `practice_sessions.input_info`, so an already configured backend does not need these creation statements rerun for the recent Android changes.
 
 If your existing project already has these objects, keep it and compare the contract above rather than rerunning `CREATE TABLE` statements. Existing schemas need a reviewed migration for their current state. Run each SQL block separately in the Supabase SQL Editor, in the order below; failed transactions must be resolved before continuing.
 
